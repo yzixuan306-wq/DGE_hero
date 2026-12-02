@@ -1,0 +1,123 @@
+# 英雄独立配置模板：视觉、相机、串口和内外参继承 DGE standard3.yaml。
+# 这些内外参尚未确认适用于英雄；完成本车核对/标定后再确认。
+enemy_color: "red"
+# enemy_color: "blue"
+
+#####-----神经网络参数-----#####
+yolo_name: yolov5
+classify_model: assets/tiny_resnet.onnx
+yolo11_model_path: assets/yolo11.xml
+yolov8_model_path: assets/yolov8.xml
+yolov5_model_path: assets/yolov5.cix
+device: NPU
+min_confidence: 0.65
+use_traditional: false
+
+#####-----ROI-----#####
+roi:
+  x: 420
+  y: 50
+  width: 600
+  height: 600
+
+use_roi: false
+
+#####-----传统方法参数-----#####
+threshold: 150
+max_angle_error: 45 # degree
+min_lightbar_ratio: 1.5
+max_lightbar_ratio: 20
+min_lightbar_length: 8
+min_armor_ratio: 1
+max_armor_ratio: 5
+max_side_ratio: 1.5
+max_rectangular_error: 25 # degree
+
+#####-----tracker参数-----#####
+min_detect_count: 5 # 最小确认帧数
+max_detect_lost_count: 2  # 捕获期允许连续漏检两帧；漏检不计确认帧
+max_detect_duration: 0.5 # s，限制同次捕获证据的总时长
+max_temp_lost_count: 15 #最大暂存丢失帧数
+outpost_max_temp_lost_count: 75
+ekf_v1: 40.0                     # 平移加速度过程噪声方差（竖直 z/vz 已在 target.cpp 独立压低至 <=2.0 抑制 Pitch 抖动）
+ekf_v2: 40.0                     # 收紧角加速度过程噪声方差（抑制 ω≈0 时 PnP yaw 抖动引起漂移）
+ekf_r_yaw_pitch: 0.004           # 球坐标 yaw/pitch 观测方差（平滑视觉角点微抖，抑制 Pitch/速度噪声放大）
+ekf_r_p0: 0.02                   # 初始半径先验方差 m^2（抑制单板初始阶段 r 与中心点发散漂移）
+ekf_fix_single_plate_radius: true # 仅观测到单块装甲且低转速时固定先验半径，防止中心与半径漂移
+ekf_single_plate_omega_thresh: 1.2 # rad/s，低于该转速且未见换板时启用单板防漂移锁定
+
+camera_name: "hikrobot"
+exposure_ms: 3.0
+gain: 16.0
+vid_pid: "2bdf:0001"
+
+#  1  0  0
+#  0  1  0
+#  0  0  1
+# 重投影误差: 0.2306px
+camera_matrix: [2442.5304749177199, 0, 731.17452249534051, 0, 2371.5149834039908, 596.64702898586643, 0, 0, 1]
+distort_coeffs: [-0.11653686548721244, 0.24551521188463793, 0.0039319221499908904, 0.0017333678296863461, 0]
+
+R_gimbal2imubody: [1, 0, 0, 0, 1, 0, 0, 0, 1]
+
+# 相机同理想情况的偏角: yaw1.16 pitch-0.31 roll5.71 degree
+# 标定板到世界坐标系原点的水平距离: 2.68 m
+# 标定板同竖直摆放时的偏角: yaw-88.61 pitch7.16 roll3.81 degree
+R_camera2gimbal: [-0.020636912731324751, -0.0032975320717751294, 0.99978159820790646, -0.99483189289435459, 0.09950477445739446, -0.020206551918082242, -0.099416410683321188, -0.99503162067464879, -0.0053339614196713245]
+t_camera2gimbal: [-0.017505578613869227, -0.023555207264750914, 0.052398191946165622]
+
+
+# Linux 接usb转ttl 设备名 ttyUSB0
+# 接cboard虚拟串口 设备名 ttyACM0
+#####-----cboard参数-----#####
+serial_device: "/dev/gimbal"   # 串口设备
+serial_baudrate: 115200         # 波特率
+use_extended_protocol: false    # true 启用 0xCD/0xBC 带 CRC8、角速度前馈与底盘速度的扩展协议
+
+
+hero:
+  calibration_confirmed: true
+  auto_fire: true
+  allow_outpost: true           # 允许模式 4 (outpost) 启用英雄前哨站火控
+  control_hz: 200               # Hz，独立高频火控外推与下发频率（0 表示退回同步主循环）
+  enable_feedforward: true      # 计算 yaw_vel / pitch_vel 前馈角速度
+  telemetry_timeout: 0.2     # s，IMU 与状态帧分别检查
+  imu_time_offset: -0.001    # s，加到图像时间戳；按本车同步误差校准
+  min_speed: 10.0            # m/s，有效弹速范围，异常时不回退为步兵弹速
+  max_speed: 20.0
+  speed_std: 0.3             # m/s，42mm 弹速实测标准差，用于竖直散布命中概率评估
+  speed_filter_alpha: 0.3    # (0,1]，弹速 EWMA 滤波系数（1.0 关闭滤波）
+  speed_outlier_threshold: 3.0 # m/s，弹速异常尖峰剔除阈值
+  launch_delay: 0.15         # s，仅示例：下发至弹丸出膛的实测延迟
+  max_frame_age: 0.1         # s，含检测/跟踪耗时
+  max_range: 10.0            # m，应用工作距离上限
+  spin_threshold: 1.5        # rad/s，正反方向统一用绝对值
+  high_spin_threshold: 4.0   # rad/s，高速小陀螺单高度对锁板阈值
+  facing_tolerance: 0.20     # rad，到达时装甲法线窗口
+  position_tolerance: 0.03   # m，小装甲旋转到达定点的最大偏差（大装甲自动放宽至 0.06m）
+  spin_hysteresis: 0.08      # rad，小陀螺选板滞回裕度，防止长短轴/高低板高频跳变
+  plate_switch_hysteresis: 0.08 # rad，非旋转目标换板需有明确朝向改善
+  plate_switch_confirm_frames: 3 # 只累计新图像的有效观测
+  spin_height_lock_threshold: 0.05 # m，高低板高度差超过该值且高速旋转时锁定单对板
+  spin_window_dt: 0.01       # s，子帧过零窗口检测步长，防止低帧率跨窗漏发
+  yaw_tolerance: 0.01        # rad，当前云台对准容差
+  pitch_tolerance: 0.01      # rad
+  alignment_tolerance: 0.03  # m，距离增加时用 atan2(线性容差, 距离) 收紧上述角度上限
+  max_gimbal_vel: 1.5        # rad/s，发弹前云台角速度跟踪误差上限（0 关闭检查）
+  max_phase_std: 0.15        # rad，预测相位标准差上限
+  process_noise_omega: 1.0   # rad^2/s^4，外推阶段角加速度过程噪声贡献
+  min_hit_probability: 0.60  # [0,1)，全不确定度解析命中概率下限（0 关闭）
+  min_interval: 0.7          # s，指令脉冲最小间隔，有硬件 shot_count 时自动同步真实出弹
+  yaw_offset: 0.0            # rad，英雄独立零偏，勿填 degree
+  pitch_offset: 0.0          # rad，抬头补偿为正；输出协议 pitch 向上为负
+  settle_frames: 5           # 连续 tracking 帧数
+  temp_lost_hold_frames: 5   # 短暂 temp_lost 丢帧内保持云台平滑跟踪（严格禁发），消除单帧漏检引起的 Pitch 点头抖动
+  ballistic:
+    gravity: 9.7833          # m/s^2
+    drag: 0.0                # 1/m，零值是无阻力基线；建议用 tools/fit_hero_ballistics.py 实测拟合
+    min_pitch: -0.35         # rad，抬头为正，下俯为负
+    max_pitch: 0.70          # rad，低弹道解搜索边界
+    max_time: 3.0            # s，积分上限
+    step: 0.004              # s，RK4 步长（搭配割线法暖启动兼顾精度与速度）
+    muzzle_length: 0.0       # m，云台旋转中心到枪口沿炮管方向距离，按实车测量填入
+    muzzle_offset_z: 0.0     # m，枪口相对云台旋转中心竖直偏心（向上为正）

@@ -1,0 +1,143 @@
+# 仿真专用；相机内外参由 Talos 每帧覆盖。弹速/阻力/冷却对应 hero_sim.toml。
+enemy_color: blue
+yolo_name: yolov8
+classify_model: assets/tiny_resnet.onnx
+yolo11_model_path: assets/yolo11.xml
+yolov8_model_path: assets/yolov8.xml
+yolov5_model_path: assets/yolov5.cix
+device: CPU
+min_confidence: 0.65
+use_traditional: false
+roi:
+  x: 420
+  y: 50
+  width: 600
+  height: 600
+use_roi: false
+threshold: 150
+max_angle_error: 45
+min_lightbar_ratio: 1.5
+max_lightbar_ratio: 20
+min_lightbar_length: 8
+min_armor_ratio: 1
+max_armor_ratio: 5
+max_side_ratio: 1.5
+max_rectangular_error: 25
+min_detect_count: 5
+max_detect_lost_count: 2  # 捕获期允许连续漏检两帧；漏检不计确认帧
+max_detect_duration: 0.5 # s，限制同次捕获证据的总时长
+max_temp_lost_count: 15
+outpost_max_temp_lost_count: 75
+ekf_v1: 40.0
+ekf_v2: 40.0
+ekf_initial_omega_std: 1.0
+ekf_r_yaw_pitch: 0.004
+ekf_r_p0: 0.02
+ekf_fix_single_plate_radius: true
+ekf_single_plate_omega_thresh: 1.2
+camera_name: hikrobot
+exposure_ms: 3.0
+gain: 16.0
+vid_pid: 2bdf:0001
+camera_matrix:
+- 2442.53047491772
+- 0
+- 731.1745224953405
+- 0
+- 2371.5149834039908
+- 596.6470289858664
+- 0
+- 0
+- 1
+distort_coeffs:
+- -0.11653686548721244
+- 0.24551521188463793
+- 0.00393192214999089
+- 0.001733367829686346
+- 0
+R_gimbal2imubody:
+- 1
+- 0
+- 0
+- 0
+- 1
+- 0
+- 0
+- 0
+- 1
+R_camera2gimbal:
+- -0.02063691273132475
+- -0.0032975320717751294
+- 0.9997815982079065
+- -0.9948318928943546
+- 0.09950477445739446
+- -0.020206551918082242
+- -0.09941641068332119
+- -0.9950316206746488
+- -0.0053339614196713245
+t_camera2gimbal:
+- -0.017505578613869227
+- -0.023555207264750914
+- 0.05239819194616562
+serial_device: /dev/gimbal
+serial_baudrate: 115200
+use_extended_protocol: false
+hero:
+  calibration_confirmed: false
+  auto_fire: true
+  allow_outpost: true
+  control_hz: 200
+  enable_feedforward: true
+  telemetry_timeout: 0.2
+  imu_time_offset: 0.0
+  min_speed: 10.0
+  max_speed: 20.0
+  speed_std: 0.0
+  speed_filter_alpha: 0.3
+  speed_outlier_threshold: 3.0
+  launch_delay: 0.0
+  max_frame_age: 0.1
+  max_range: 10.0
+  spin_threshold: 1.5
+  spin_rate_hysteresis: 0.3
+  spin_confirm_frames: 3
+  spin_exit_confirm_frames: 5
+  high_spin_threshold: 4.0
+  facing_tolerance: 0.2
+  position_tolerance: 0.03
+  spin_hysteresis: 0.08
+  plate_switch_hysteresis: 0.08 # rad，非旋转目标换板需有明确朝向改善
+  plate_switch_confirm_frames: 3 # 只累计新图像的有效观测
+  spin_height_lock_threshold: 0.05
+  spin_window_dt: 0.01
+  yaw_tolerance: 0.01
+  pitch_tolerance: 0.01
+  alignment_tolerance: 0.03
+  max_gimbal_vel: 1.5
+  max_phase_std: 0.30
+  process_noise_omega: 1.0
+  min_hit_probability: 0.30
+  min_interval: 1.0
+  yaw_offset: 0.0
+  pitch_offset: 0.0
+  settle_frames: 5
+  temp_lost_hold_frames: 5
+  ballistic:
+    gravity: 9.81
+    drag: 0.00917723138023085
+    min_pitch: -0.523599
+    max_pitch: 0.523599
+    max_time: 3.0
+    step: 0.004
+    muzzle_length: 0.0
+    muzzle_offset_z: 0.0
+simulation:
+  enabled: true
+  ipc: /tmp/talos_ipc
+  timeout: 0.2
+  bullet_speed: 11.0
+  mode: auto_aim
+  udp: 9870
+  overlay_udp: 9871
+  image_hz: 10.0
+  jsonl: ''

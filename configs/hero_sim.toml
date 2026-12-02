@@ -1,0 +1,142 @@
+# Hero（英雄机器人）保守仿真配置，覆盖当前全部 74 个可配置字段。
+# 从 DGE 算法项目根目录启动（包含算法专属叠加插件）：
+# ./scripts/run_daedalus_hero.sh --release
+# 已有 ROS2 启动命令也可在前面加上同一个 DAEDALUS_CONFIG 环境变量。
+# 初速按用户指定为 14 m/s；运动、PID、摩擦和 Cd 是未经实机标定的仿真起点。
+# 42mm 发光弹丸尺寸/质量参考 RMUC 2026 规则手册 V1.4.2 第 4.6.2 节：
+# https://bbs-web-static.robomaster.com/1f59fe9c9d154752a5e456e1f7139d4c1777519819115/RoboMaster%202026%20University%20Championship%20Rule%20Manual%20V1.4.2%EF%BC%8820260430%EF%BC%89.pdf
+# 自瞄解算端须同步初速、弹丸质量/直径与空气阻力模型。
+# 改变模型、出生点、采集尺寸或场景初始化的运动参数后，应重启仿真。
+
+[window]
+# 保留不锁帧采集；实际采集频率受渲染性能影响。
+present_mode = "auto_no_vsync"
+
+[debug]
+# 显示中文参数面板：将下面两个开关同时设为 true 后重启。
+egui = false
+inspector = false
+diagnostics = true
+
+[preview]
+enabled = true
+hero_prediction = true
+hero_prediction_port = 9871    # 与 hero_sim 的 overlay UDP 端口保持一致
+
+[render]
+shadows = false               # 降低渲染开销
+main_camera_fxaa = true
+metalfx_temporal = false      # 避免时间重建影响采集图像
+metalfx_frame_generation = false
+metalfx_scale = 1.0
+illuminance = 500.0           # lx，保留原场景亮度
+
+[capture.color]
+# 保留原成像尺寸；Talos 当前实际采用代码中的固定尺寸。
+width = 1440
+height = 1080
+
+[capture.depth]
+width = 640
+height = 480
+near = 0.1                    # m
+far = 30.0                    # m
+
+[livox_ros]
+# ROS2 合成点云输出参数，非真实 Livox 设备规格。
+enabled = true
+frame_id = "camera_link"
+publish_freq = 10.0           # Hz
+points_per_second = 100000
+line_num = 20
+tag_default = 0
+intensity_default = 1000.0    # 合成强度常数，未标定
+
+[physics]
+fixed_hz = 120.0              # Hz，固定物理步频
+substep_count = 8
+gravity_mps2 = 9.81           # m/s²
+
+[player]
+model = "hero"               # 加载 HERO.glb 和英雄大装甲配置
+auto_aim = false              # 默认手动，可用现有控制方式切换自瞄
+position = [0.0, 1.0, -3.0]    # m，沿用当前默认出生点
+initial_gimbal_yaw_deg = 0.0
+initial_gimbal_pitch_deg = 0.0
+blue_infantry_position = [1.0, 1.0, 1.0]
+blue_hero_position = [2.0, 1.0, 1.0]
+
+# 两个目标假人的四块装甲板高度偏移，单位 m；顺序：[前、右、后、左]。
+# 相对模型原始高度：正数升高、负数降低；0.0 保持原高度。修改后重启仿真。
+# 灯条、贴图、标记点及碰撞体随装甲板一起移动；不改变假人整体位置。
+blue_infantry_armor_height_offsets_m = [0.0, 0.05, 0.0, 0.05]
+blue_hero_armor_height_offsets_m = [0.0, 0.0, 0.0, 0.0]
+
+[vehicle]
+# 此组参数为英雄低速调试选择，未依据某台实车做动力学辨识。
+rotation_speed = 8.0  # rad/s，约 86°/s
+yaw_acceleration = 3.0        # rad/s²，静止到旋转上限约 0.5 s
+tilt_rotation_speed = 0.2     # rad/s，约 11.5°/s，人工姿态扰动速度
+gimbal_rotation_speed = 1.0   # rad/s，约 57°/s，手动云台速度
+gimbal_pitch_limit = 0.523599 # rad，±30°，仿真软限位，非实机机械行程
+# 加速键将速度/加速度乘以 2：常规 1 m/s，加速档名义 2 m/s。
+# max_speed 是加速曲线参数，不是刚性限速；外力可能使速度超出。
+max_speed =15.0         # m/s
+linear_acceleration = 5.0   # m/s²，加速档起步指令为 3 m/s²
+acceleration_exponent = 2.0   # 无量纲：a(v)=a0*[1-(|v|/vmax)^n]
+
+[vehicle.gimbal_pid.yaw]
+# 当前 PID 将 rad 角度误差转换为 rad/s 速度，再直接积分角度。
+# 不包含电机扭矩、惯量、角加速度或通信延迟；不是可移植到实机的电流环 PID。
+kp = 6.0                     # 1/s，无饱和理想模型时间常数约 0.167 s
+ki = 0.0                     # 1/s²，先关闭积分
+kd = 0.0                     # 避免目标跳变时产生微分冲击
+integral_limit = 0.5          # rad·s，Ki=0 时不影响输出
+max_rate = 4.0               # rad/s，约 229°/s
+
+[vehicle.gimbal_pid.pitch]
+kp = 4.0                     # 1/s，无饱和理想模型时间常数约 0.25 s
+ki = 0.0
+kd = 0.0
+integral_limit = 0.5          # rad·s
+max_rate = 2.0               # rad/s，约 115°/s
+
+[mecanum]
+# 保留项目已有里程计几何，尚未按 HERO.glb 或实机尺寸重新测量。
+wheel_radius_m = 0.076        # m
+half_wheelbase_m = 0.18       # m
+half_trackwidth_m = 0.15      # m
+
+[projectile]
+# 英雄使用 42mm 级弹丸；发射机构读取这一组全局参数。
+lifetime = 4.0               # s，仅为实体清理时间
+speed = 11.0             # m/s，用户指定；炮口相对底盘的初速
+cooldown = 1.0               # s，最多 1 发/s；未模拟热量或弹仓容量
+diameter = 0.0425             # m，42mm 发光弹丸的标称直径 42.5 mm
+mass = 0.0445                # kg = 44.5 g
+friction = 0.5               # 接触摩擦系数，仿真假设
+linear_damping = 0.0          # 防止与空气阻力重复计算
+# 兼容字段：当前 UAV 生成代码不读取这两个参数。
+uav_vel = 2.0
+uav_size = 0.5
+
+[projectile.aerodynamics]
+enabled = true
+air_density = 1.225          # kg/m³
+drag_coefficient = 0.47       # 恒定球体 Cd 近似；需按实弹落点/速度标定
+wind = [0.0, 0.0, 0.0]       # m/s，无风基线
+# 阻力 F=-0.5*rho*Cd*A*|v_rel|*v_rel；对应加速度系数约 0.00918 m^-1。
+# 若解算端使用单轴阻力近似，应按这套仿真弹道重新拟合，不能直接套同名系数。
+
+[camera]
+# 垂直 FOV，保留原值；非真实镜头标定。1440×1080 时：
+# fx=fy≈1303.68 px，cx=720 px，cy=540 px；解算端应采用同一组内参。
+fov = 45.0                   # deg
+free_move_speed = 3.0         # m/s，仅影响自由观察相机
+follow_offset = [0.0, 3.0, 2.0] # m
+mouse_sensitivity = 0.002     # rad/鼠标位移单位
+
+# 当前未暴露为 TOML 参数的限制：
+# 车辆质量仍硬编码为 15 kg，Hero/Infantry 共用动力学实现；不能配置英雄真实质量。
+# 云台 PID 在 Update 中运行，其频率不等于 physics.fixed_hz；没有 Yaw 机械限位。
+# 释放平移输入时没有主动制动，停车依赖接触摩擦等物理作用。

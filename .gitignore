@@ -1,0 +1,9 @@
+build/
+node_modules/
+
+build-hero-sim/
+.deps/
+logs/
+assets/*.bak
+external/
+
