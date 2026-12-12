@@ -23,6 +23,7 @@ CBoard::CBoard(const std::string & config_path)
   // bullet_speed(0),
   ft_angle(0),
   // queue_ initialization removed (using default deque constructor)
+  R_gimbal2imubody_(read_gimbal_to_imubody(config_path)),
   serial_(read_yaml(config_path), read_baudrate(config_path),
           std::bind(&CBoard::callback, this, std::placeholders::_1)),
   use_extended_protocol_(read_extended_protocol(config_path))
@@ -129,7 +130,7 @@ void CBoard::send(Command command, bool replace_pending) const
 
   try
   {
-    serial_.write(data, replace_pending);
+    serial_.write(data, replace_pending, command.shoot);
   } catch (const std::exception & e) {
     tools::logger()->warn("Serial write failed: {}", e.what());
   }
@@ -169,7 +170,9 @@ void CBoard::callback(const std::vector<uint8_t> & frame)
     }
 
     Eigen::Quaterniond q_norm = Eigen::Quaterniond(w, x, y, z).normalized();
-    const auto ypr = tools::eulers(q_norm, 2, 1, 0);
+    const Eigen::Matrix3d R_gimbal2world =
+      R_gimbal2imubody_.transpose() * q_norm.toRotationMatrix() * R_gimbal2imubody_;
+    const auto ypr = tools::eulers(R_gimbal2world, 2, 1, 0);
     double est_yaw_vel = 0.0;
     double est_pitch_vel = 0.0;
     bool vel_valid = false;
@@ -289,6 +292,18 @@ bool CBoard::read_extended_protocol(const std::string & config_path)
     return yaml["use_extended_protocol"].as<bool>();
   }
   return false;
+}
+
+Eigen::Matrix3d CBoard::read_gimbal_to_imubody(const std::string & config_path)
+{
+  auto yaml = tools::load(config_path);
+  if (yaml["R_gimbal2imubody"]) {
+    auto data = yaml["R_gimbal2imubody"].as<std::vector<double>>();
+    if (data.size() == 9) {
+      return Eigen::Matrix<double, 3, 3, Eigen::RowMajor>(data.data());
+    }
+  }
+  return Eigen::Matrix3d::Identity();
 }
 
 }  // namespace io

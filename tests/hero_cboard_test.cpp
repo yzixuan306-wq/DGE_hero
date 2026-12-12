@@ -85,6 +85,19 @@ int main()
       }
       const std::vector<unsigned char> expected{0xCC, 1, 1, 0xE8, 0x03, 0x30, 0xF8, 0xEE};
       if (output != expected) throw std::runtime_error("CBoard control wire format changed");
+      // A shoot=true pulse must not be dropped by an immediately following shoot=false replace_pending frame.
+      board.send({true, true, 0.1, -0.2}, true);
+      board.send({true, false, 0.1, -0.2}, true);
+      std::vector<unsigned char> burst;
+      deadline = std::chrono::steady_clock::now() + 1s;
+      while (burst.size() < 16 && std::chrono::steady_clock::now() < deadline) {
+        unsigned char buffer[64];
+        auto size = read(master, buffer, sizeof(buffer));
+        if (size > 0) burst.insert(burst.end(), buffer, buffer + size);
+        else std::this_thread::sleep_for(2ms);
+      }
+      if (burst.size() < 16 || burst[0] != 0xCC || burst[2] != 1 || burst[8] != 0xCC || burst[10] != 0)
+        throw std::runtime_error("replace_pending dropped an urgent shoot=true frame");
       const std::array<unsigned char, 9> invalid_mode{0xBB, 0xDC, 0x05, 0x7F, 0, 0, 0, 0, 0};
       if (write(master, invalid_mode.data(), invalid_mode.size()) != 9)
         throw std::runtime_error("PTY write failed");

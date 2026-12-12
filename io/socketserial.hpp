@@ -1,6 +1,7 @@
 #ifndef IO__SERIALPORT_MULTITHREAD_HPP
 #define IO__SERIALPORT_MULTITHREAD_HPP
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -57,14 +58,33 @@ public:
         tools::logger()->info("SerialPortMultithread destroyed");
     }
 
-    void write(const std::vector<uint8_t>& data, bool replace_pending = false)
+    void write(const std::vector<uint8_t>& data, bool replace_pending = false, bool urgent = false)
     {
         if (!connected_.load() || quit_.load()) return;
 
         {
             std::lock_guard<std::mutex> lock(write_mutex_);
-            if (replace_pending) write_queue_.clear();
-            write_queue_.push_back(data);
+            if (replace_pending) {
+                // Never drop unsent urgent frames (e.g. shoot=1 pulses) when replacing regular telemetry.
+                write_queue_.erase(
+                    std::remove_if(write_queue_.begin(), write_queue_.end(),
+                                   [](const QueuedFrame& f) { return !f.urgent; }),
+                    write_queue_.end());
+            }
+            if (urgent) {
+                size_t urgent_count = 0;
+                for (const auto& f : write_queue_) {
+                    if (f.urgent) ++urgent_count;
+                }
+                while (urgent_count >= 4 && !write_queue_.empty()) {
+                    auto it = std::find_if(write_queue_.begin(), write_queue_.end(),
+                                           [](const QueuedFrame& f) { return f.urgent; });
+                    if (it == write_queue_.end()) break;
+                    write_queue_.erase(it);
+                    --urgent_count;
+                }
+            }
+            write_queue_.push_back({data, urgent});
             write_pending_ = true;
         }
         write_cv_.notify_one();
@@ -94,9 +114,14 @@ private:
     std::thread read_thread_;
     std::thread write_thread_;
     
+    struct QueuedFrame {
+        std::vector<uint8_t> data;
+        bool urgent = false;
+    };
+
     std::mutex write_mutex_;
     std::condition_variable write_cv_;
-    std::deque<std::vector<uint8_t>> write_queue_;
+    std::deque<QueuedFrame> write_queue_;
     
     mutable std::mutex stats_mutex_;
     Statistics stats_;
@@ -176,7 +201,7 @@ private:
                 if (quit_) break;
                 
                 if (!write_queue_.empty()) {
-                    data_to_send = std::move(write_queue_.front());
+                    data_to_send = std::move(write_queue_.front().data);
                     write_queue_.pop_front();
                     write_pending_ = !write_queue_.empty();
                 }

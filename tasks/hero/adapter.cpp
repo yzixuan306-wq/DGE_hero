@@ -47,6 +47,8 @@ Config load_config(const std::string & path)
   load_optional(yaml, "allow_outpost", c.allow_outpost);
   load_optional(yaml, "allow_duplicate_image_time", c.allow_duplicate_image_time);
   load_optional(yaml, "enable_feedforward", c.enable_feedforward);
+  load_optional(yaml, "launch_delay_std", c.launch_delay_std);
+  load_optional(yaml, "track_facing_tolerance", c.track_facing_tolerance);
   load_optional(yaml, "high_spin_threshold", c.high_spin_threshold);
   load_optional(yaml, "spin_rate_hysteresis", c.spin_rate_hysteresis);
   load_optional(yaml, "spin_confirm_frames", c.spin_confirm_frames);
@@ -94,7 +96,13 @@ void Adapter::reset_tracking()
   temp_lost_frames_ = 0;
   session_active_ = false;
   was_detecting_ = false;
+  last_tracker_session_.reset();
   // Keep the session counter and frame watermark across target loss and mode changes.
+}
+
+void Adapter::rollback_aborted_shot()
+{
+  controller_.rollback_aborted_shot();
 }
 
 Decision Adapter::update(
@@ -164,23 +172,47 @@ Decision Adapter::update(
         const double max_pv_cov = std::sqrt(state.pos_variance_xy * state.vel_variance_xy);
         state.pos_vel_cov_xy = std::clamp(pv_cov, -max_pv_cov, max_pv_cov);
 
+        state.pos_z_variance = std::max(0.0, p(4, 4));
+        state.vel_z_variance = std::max(0.0, p(5, 5));
+        const double max_zv_cov = std::sqrt(state.pos_z_variance * state.vel_z_variance);
+        state.pos_vel_cov_z = std::clamp(
+          (p(4, 5) + p(5, 4)) / 2.0, -max_zv_cov, max_zv_cov);
+
+        // Preserve center-to-angle/omega cross-covariance perpendicular to LOS so single-plate
+        // tracking does not double-count correlated center and phase uncertainties.
+        auto sym_p = [&](int r, int c) { return 0.5 * (p(r, c) + p(c, r)); };
+        state.pos_phase_cov_xy = ux * sym_p(0, 6) + uy * sym_p(2, 6);
+        state.pos_omega_cov_xy = ux * sym_p(0, 7) + uy * sym_p(2, 7);
+        state.vel_phase_cov_xy = ux * sym_p(1, 6) + uy * sym_p(3, 6);
+        state.vel_omega_cov_xy = ux * sym_p(1, 7) + uy * sym_p(3, 7);
+
         input.target = state;
       }
     }
   }
-  // Keep hero-specific session bookkeeping outside the native Tracker.
+  // Keep hero-specific session bookkeeping outside the native Tracker, preferring
+  // explicit tracker_session passthrough when supplied by the caller.
   const bool eligible = enabled && input.target &&
     (tracker_state == "detecting" || tracker_state == "tracking" || tracker_state == "temp_lost");
-  if (!eligible) session_active_ = false;
+  if (!eligible) {
+    session_active_ = false;
+    last_tracker_session_.reset();
+  }
   if (!last_image_time_ || image_time > *last_image_time_) {
     // Native Tracker starts a new detection after a gap longer than 100 ms,
     // including a gap while it is already in the detecting state.
     const bool gap = last_image_time_ &&
       image_time - *last_image_time_ > std::chrono::milliseconds(100);
     const bool detecting = tracker_state == "detecting";
-    if (eligible && (!session_active_ || (detecting && (!was_detecting_ || gap)))) {
+    const bool tracker_session_changed = extras.tracker_session.has_value() &&
+      (!last_tracker_session_.has_value() || *extras.tracker_session != *last_tracker_session_);
+    if (eligible && (!session_active_ || tracker_session_changed ||
+                     (!extras.tracker_session.has_value() && detecting && (!was_detecting_ || gap)))) {
       session_id_ = session_id_ == std::numeric_limits<int>::max() ? 0 : session_id_ + 1;
       session_active_ = true;
+    }
+    if (eligible && extras.tracker_session.has_value()) {
+      last_tracker_session_ = *extras.tracker_session;
     }
     was_detecting_ = detecting;
     last_image_time_ = image_time;

@@ -118,6 +118,7 @@ private:
 
   mutable std::mutex state_mutex_;
   CBoardState state_;
+  Eigen::Matrix3d R_gimbal2imubody_ = Eigen::Matrix3d::Identity();
   mutable SerialPortMultithread serial_;
   IMUData data_ahead_;
   IMUData data_behind_;
@@ -133,6 +134,7 @@ private:
   std::string read_yaml(const std::string & config_path);
   int read_baudrate(const std::string & config_path);
   bool read_extended_protocol(const std::string & config_path);
+  Eigen::Matrix3d read_gimbal_to_imubody(const std::string & config_path);
 };
 
 }  // namespace io

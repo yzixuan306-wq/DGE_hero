@@ -39,9 +39,9 @@ max_detect_lost_count: 2  # 捕获期允许连续漏检两帧；漏检不计确�
 max_detect_duration: 0.5 # s，限制同次捕获证据的总时长
 max_temp_lost_count: 15 #最大暂存丢失帧数
 outpost_max_temp_lost_count: 75
-ekf_v1: 40.0                     # 平移加速度过程噪声方差（竖直 z/vz 已在 target.cpp 独立压低至 <=2.0 抑制 Pitch 抖动）
+ekf_v1: 2.0                      # 物理量纲平移加速度过程噪声方差 (m/s^2)^2（与 ekf_r_yaw_pitch 保持 10000:1 滤波比，使 P 协方差准确）
 ekf_v2: 40.0                     # 收紧角加速度过程噪声方差（抑制 ω≈0 时 PnP yaw 抖动引起漂移）
-ekf_r_yaw_pitch: 0.004           # 球坐标 yaw/pitch 观测方差（平滑视觉角点微抖，抑制 Pitch/速度噪声放大）
+ekf_r_yaw_pitch: 0.0002          # 球坐标 yaw/pitch 观测方差 rad^2（σ≈0.81°，保持原平滑比同时避免虚高命中率协方差）
 ekf_r_p0: 0.02                   # 初始半径先验方差 m^2（抑制单板初始阶段 r 与中心点发散漂移）
 ekf_fix_single_plate_radius: true # 仅观测到单块装甲且低转速时固定先验半径，防止中心与半径漂移
 ekf_single_plate_omega_thresh: 1.2 # rad/s，低于该转速且未见换板时启用单板防漂移锁定
@@ -89,24 +89,26 @@ hero:
   speed_filter_alpha: 0.3    # (0,1]，弹速 EWMA 滤波系数（1.0 关闭滤波）
   speed_outlier_threshold: 3.0 # m/s，弹速异常尖峰剔除阈值
   launch_delay: 0.15         # s，仅示例：下发至弹丸出膛的实测延迟
+  launch_delay_std: 0.015    # s，拨弹/发射延迟抖动标准差，用于小陀螺相位不确定度建模
   max_frame_age: 0.1         # s，含检测/跟踪耗时
   max_range: 10.0            # m，应用工作距离上限
   spin_threshold: 1.5        # rad/s，正反方向统一用绝对值
   high_spin_threshold: 4.0   # rad/s，高速小陀螺单高度对锁板阈值
-  facing_tolerance: 0.20     # rad，到达时装甲法线窗口
+  facing_tolerance: 0.20     # rad，小陀螺到达时装甲法线窗口
+  track_facing_tolerance: 0.75 # rad，非小陀螺平动/静止目标法线窗口（约 43°）
   position_tolerance: 0.03   # m，小装甲旋转到达定点的最大偏差（大装甲自动放宽至 0.06m）
   spin_hysteresis: 0.08      # rad，小陀螺选板滞回裕度，防止长短轴/高低板高频跳变
   plate_switch_hysteresis: 0.08 # rad，非旋转目标换板需有明确朝向改善
   plate_switch_confirm_frames: 3 # 只累计新图像的有效观测
   spin_height_lock_threshold: 0.05 # m，高低板高度差超过该值且高速旋转时锁定单对板
-  spin_window_dt: 0.01       # s，子帧过零窗口检测步长，防止低帧率跨窗漏发
+  spin_window_dt: 0.0        # s，0 表示高频异步环自动跟随实际 control_dt，避免前边缘抢跑
   yaw_tolerance: 0.01        # rad，当前云台对准容差
   pitch_tolerance: 0.01      # rad
   alignment_tolerance: 0.03  # m，距离增加时用 atan2(线性容差, 距离) 收紧上述角度上限
   max_gimbal_vel: 1.5        # rad/s，发弹前云台角速度跟踪误差上限（0 关闭检查）
   max_phase_std: 0.15        # rad，预测相位标准差上限
   process_noise_omega: 1.0   # rad^2/s^4，外推阶段角加速度过程噪声贡献
-  min_hit_probability: 0.60  # [0,1)，全不确定度解析命中概率下限（0 关闭）
+  min_hit_probability: 0.45  # [0,1)，全不确定度解析命中概率下限（0 关闭）
   min_interval: 0.7          # s，指令脉冲最小间隔，有硬件 shot_count 时自动同步真实出弹
   yaw_offset: 0.0            # rad，英雄独立零偏，勿填 degree
   pitch_offset: 0.0          # rad，抬头补偿为正；输出协议 pitch 向上为负

@@ -217,6 +217,7 @@ int main(int argc, char ** argv)
       extras.self_vel = {current.vx_self, current.vy_self};
       extras.shooter_ready = current.shooter_ready;
       extras.shot_count = current.shot_count;
+      extras.tracker_session = snap.tracker_session;
       auto decision = adapter.update(
         snap.targets, snap.tracker_state, snap.image_time, now,
         current.bullet_speed, ypr[0], ypr[1], true, extras);
@@ -251,6 +252,7 @@ int main(int argc, char ** argv)
       const auto send_time = std::chrono::steady_clock::now();
       if (!fresh(send_state, send_time) || send_state.mode != current.mode ||
           hero::seconds(send_time) - hero::seconds(snap.image_time) > hero_config.max_frame_age) {
+        if (decision.command.shoot) adapter.rollback_aborted_shot();
         decision.command = {false, false, 0, 0};
         decision.reason = "stale_before_send";
         adapter.reset_tracking();

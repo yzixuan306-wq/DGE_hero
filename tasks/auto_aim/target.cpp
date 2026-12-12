@@ -108,7 +108,7 @@ void Target::predict(double dt)
       v2 *= 0.25;
     }
   }
-  const double vz = std::min(v1, 2.0);  // 地面目标几乎无竖直加速度，压低 z/vz 过程噪声以抑制 Pitch 抖动
+  const double vz = std::min(v1 * 0.05, 2.0);  // 地面目标几乎无竖直加速度，按比例压低 z/vz 过程噪声以抑制 Pitch 抖动并保持与 R_pitch 量纲一致
   auto a = dt * dt * dt * dt / 4;
   auto b = dt * dt * dt / 2;
   auto c = dt * dt;

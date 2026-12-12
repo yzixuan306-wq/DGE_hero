@@ -343,13 +343,229 @@ void p0_p1_p2_upgrade_tests()
     auto d_spike = c.update(in);
     require(std::abs(d_spike.filtered_speed - 15.0) < 1e-9, "speed outlier rejected");
 
-    // Self-velocity compensation: moving +y at 2 m/s shifts required aim yaw negative (-y lead).
-    hero::Controller sv_ctrl(firing_config());
+    // Self-velocity compensation (exact ground-frame + drag transform, no double-lead):
+    // 1. Co-moving target in vacuum (v_rel = 0, drag = 0): Galilean invariance -> barrel yaw == 0.
+    hero::Controller sv_comoving(firing_config());
     auto in_sv = sample();
     in_sv.self_vel = {0.0, 2.0};
-    auto d_sv = sv_ctrl.update(in_sv);
-    require(d_sv.command.control && d_sv.command.yaw < -0.05,
-            "self chassis velocity compensated into ballistic aim yaw");
+    auto d_comoving = sv_comoving.update(in_sv);
+    require(d_comoving.command.control && std::abs(d_comoving.command.yaw) < 1e-5,
+            "co-moving target in vacuum must not double-compensate chassis velocity");
+
+    // 2. Stationary ground target while chassis moves +y at 2 m/s (v_rel = (0, -2), launch_delay = 0):
+    //    exact barrel yaw cancels +2 m/s once: sin(yaw) = -2/15 (not doubled).
+    auto cfg_nodelay = firing_config();
+    cfg_nodelay.launch_delay = 0.0;
+    hero::Controller sv_stationary(cfg_nodelay);
+    auto in_stat = sample();
+    in_stat.target->x[3] = -2.0;
+    in_stat.self_vel = {0.0, 2.0};
+    auto d_stat = sv_stationary.update(in_stat);
+    const double expected_yaw = std::atan2(-2.0, std::sqrt(15.0 * 15.0 - 4.0) * std::cos(-d_stat.command.pitch));
+    require(d_stat.command.control && std::abs(d_stat.command.yaw - expected_yaw) < 0.005,
+            "stationary target with moving chassis applies exact single velocity lead");
+
+    // 3. Co-moving target with air drag: relative crosswind bends bullet toward -y -> positive yaw lead.
+    auto cfg_drag = firing_config();
+    cfg_drag.ballistic.drag = 0.02;
+    hero::Controller sv_drag(cfg_drag);
+    auto d_drag = sv_drag.update(in_sv);
+    require(d_drag.command.control && d_drag.command.yaw > 0.002 && d_drag.command.yaw < 0.05,
+            "co-moving target with drag compensates air-frame crosswind");
+
+    // EWMA bullet speed filter must update only on fresh measurements, not decay at 200Hz.
+    {
+      auto c_ewma_cfg = firing_config();
+      c_ewma_cfg.allow_duplicate_image_time = true;
+      c_ewma_cfg.speed_filter_alpha = 0.3;
+      hero::Controller c_ewma(c_ewma_cfg);
+      auto in_e = sample();
+      in_e.shot_count = 1;
+      in_e.bullet_speed = 15.0;
+      require(std::abs(c_ewma.update(in_e).filtered_speed - 15.0) < 1e-9, "ewma init");
+      in_e.now += 0.005;
+      in_e.bullet_speed = 15.6;
+      const double after_one = c_ewma.update(in_e).filtered_speed;
+      require(std::abs(after_one - 15.18) < 1e-9, "ewma updates once on changed speed");
+      for (int i = 0; i < 100; ++i) {
+        in_e.now += 0.005;
+        if (i % 4 == 0) in_e.image_time = in_e.now;  // 50Hz fresh frames, 200Hz control ticks
+        const double held = c_ewma.update(in_e).filtered_speed;
+        require(std::abs(held - 15.18) < 1e-9, "ewma does not collapse on repeated 200Hz readings");
+      }
+      in_e.now += 0.005;
+      in_e.image_time = in_e.now;
+      in_e.shot_count = 2;  // New shot with identical speed still counts as one fresh sample.
+      require(std::abs(c_ewma.update(in_e).filtered_speed - (0.3 * 15.6 + 0.7 * 15.18)) < 1e-9,
+              "ewma updates once on incremented shot_count");
+    }
+
+    // Non-spin facing tolerance allows firing at stationary/translating oblique plates (> 0.20 rad).
+    {
+      auto cfg_oblique = firing_config();
+      cfg_oblique.facing_tolerance = 0.20;
+      cfg_oblique.track_facing_tolerance = 0.75;
+      hero::Controller c_oblique(cfg_oblique);
+      auto in_o = sample();
+      in_o.target->x[6] = 0.35;  // ~20 deg off-axis: blocked by spin 0.20, allowed by track 0.75
+      // Align gimbal to exact solved aim point.
+      auto probe = c_oblique.update(in_o);
+      in_o.gimbal_yaw = probe.command.yaw;
+      in_o.gimbal_pitch = probe.command.pitch;
+      hero::Controller c_oblique2(cfg_oblique);
+      auto d_ok = c_oblique2.update(in_o);
+      require(d_ok.window_open && d_ok.command.shoot, "oblique non-spin target fires within track_facing_tolerance");
+
+      in_o.target->x[6] = 1.0;  // ~57 deg: outside track_facing_tolerance
+      hero::Controller c_steep(cfg_oblique);
+      auto d_steep = c_steep.update(in_o);
+      require(!d_steep.window_open && std::string(d_steep.reason) == "outside_window",
+              "excessively oblique non-spin target stays outside_window");
+    }
+
+    // Spin plate exit hysteresis must switch immediately to next incoming plate after exit_limit,
+    // not linger on the departed plate until +pi/4.
+    {
+      auto cfg_spin = firing_config();
+      cfg_spin.launch_delay = 0.0;
+      cfg_spin.facing_tolerance = 0.20;
+      cfg_spin.spin_hysteresis = 0.08;  // exit_limit = 0.28
+      hero::Controller c_spin(cfg_spin);
+      auto in_s = sample();
+      in_s.target->armor_count = 4;
+      in_s.target->rotation_observed = true;
+      in_s.target->x[7] = 5.0;
+      const auto b = tools::solve_ballistic(15, 5 - in_s.target->x[8], 0, cfg_spin.ballistic);
+      // Plate 0 inside exit hysteresis (+0.25 <= 0.28): stays on plate 0.
+      in_s.target->x[6] = -5.0 * b.time + 0.25;
+      auto d1 = c_spin.update(in_s);
+      require(d1.spin && d1.armor_id == 0, "keeps plate 0 inside exit hysteresis");
+      // Plate 0 past exit_limit (+0.30 > 0.28): must immediately switch to next incoming plate 3!
+      advance(in_s, 0.01);
+      in_s.target->x[6] = -5.0 * b.time + 0.30;
+      auto d2 = c_spin.update(in_s);
+      require(d2.spin && d2.armor_id == 3, "immediately switches to next incoming plate after exit_limit");
+      // Slight backward jitter (+0.25) keeps newly locked plate 3 (bidirectional hysteresis).
+      advance(in_s, 0.01);
+      in_s.target->x[6] = -5.0 * b.time + 0.25;
+      auto d3 = c_spin.update(in_s);
+      require(d3.spin && d3.armor_id == 3, "hysteresis prevents chattering back to departed plate");
+    }
+
+    // Hit probability: EKF cross-covariance cancels single-plate ambiguity, two-sided erf at edge ~0.5,
+    // and launch_delay_std scales spin phase uncertainty.
+    {
+      auto cfg_hp = firing_config();
+      cfg_hp.launch_delay = 0.0;
+      auto in_hp = sample();
+      const double r = in_hp.target->x[8];
+      in_hp.target->phase_variance = 0.04;             // std = 0.2 rad -> r*std = 0.055m
+      in_hp.target->pos_variance_xy = r * r * 0.04;    // correlated center variance
+      hero::Controller c_uncorr(cfg_hp);
+      const double p_uncorr = c_uncorr.update(in_hp).hit_probability;
+      in_hp.target->pos_phase_cov_xy = 0.95 * r * 0.04;  // strong single-plate EKF correlation
+      hero::Controller c_corr(cfg_hp);
+      const double p_corr = c_corr.update(in_hp).hit_probability;
+      require(p_corr > p_uncorr + 0.25,
+              "EKF center-phase cross-covariance cancels single-plate uncertainty blowup");
+
+      // Deterministic offset equal to effective half-width yields ~0.5 probability (two-sided erf), not 0.
+      auto in_edge = sample();
+      in_edge.target->pos_variance_xy = 0.0004;  // 2 cm std
+      // Effective small armor half-width is 0.0675 - 0.021 = 0.0465 m at range (5 - 0.2765) = 4.7235 m.
+      in_edge.gimbal_yaw = 0.0465 / (5.0 - in_edge.target->x[8]);
+      hero::Controller c_edge(cfg_hp);
+      const double p_edge = c_edge.update(in_edge).hit_probability;
+      require(p_edge > 0.45 && p_edge < 0.55, "two-sided erf yields ~0.5 probability at armor edge");
+
+      // Launch delay jitter contributes |omega| * launch_delay_std to phase_std.
+      auto cfg_jitter = firing_config();
+      cfg_jitter.launch_delay_std = 0.02;
+      auto in_j = sample();
+      in_j.target->x[7] = 6.0;
+      in_j.target->rotation_observed = true;
+      hero::Controller c_j(cfg_jitter);
+      const auto dj = c_j.update(in_j);
+      require(std::abs(dj.phase_std - 0.12) < 1e-6, "launch_delay_std adds |omega|*sigma_t to phase_std");
+    }
+
+    // High-rate 200Hz sub-frame zero-crossing caps spin_window_dt by control_dt and keeps honest hit_prob.
+    {
+      auto cfg_sf = firing_config();
+      cfg_sf.allow_duplicate_image_time = true;
+      cfg_sf.spin_window_dt = 0.01;  // Larger than 200Hz control_dt = 0.005
+      cfg_sf.position_tolerance = 0.005;  // Tight enough that only subframe_crossing opens window
+      hero::Controller c_sf(cfg_sf);
+      auto in_sf = sample(10.0);
+      in_sf.target->armor_count = 4;
+      in_sf.target->rotation_observed = true;
+      in_sf.target->x[7] = 8.0;
+      const auto b = tools::solve_ballistic(15, 5 - in_sf.target->x[8], 0, cfg_sf.ballistic);
+      // Warm up control_dt = 0.005s on an out-of-window frame.
+      in_sf.target->x[6] = -8.0 * (cfg_sf.launch_delay + b.time) - 0.5;
+      c_sf.update(in_sf);
+      // Now at phase = -0.035 rad: inside 0.5*8*0.01=0.04, but OUTSIDE 0.5*8*0.005=0.02 -> must NOT fire early!
+      in_sf.now += 0.005;
+      in_sf.image_time = in_sf.now;
+      in_sf.target->x[6] = -8.0 * (cfg_sf.launch_delay + b.time) - 0.035;
+      auto d_early = c_sf.update(in_sf);
+      require(!d_early.window_open && !d_early.command.shoot,
+              "200Hz control_dt caps spin_window_dt to prevent early-edge firing");
+      // Next tick at phase = +0.005 rad (within 0.02 rad): fires right at zero-crossing!
+      in_sf.now += 0.005;
+      in_sf.image_time = in_sf.now;
+      in_sf.target->x[6] = -8.0 * (cfg_sf.launch_delay + b.time) + 0.005;
+      auto d_zero = c_sf.update(in_sf);
+      require(d_zero.window_open && d_zero.command.shoot, "200Hz fires at closest tick to zero-crossing");
+    }
+
+    // Rollback aborted shot preserves firing availability when caller aborts before serial send.
+    {
+      auto cfg_rb = firing_config();
+      hero::Controller c_rb(cfg_rb);
+      auto in_rb = sample();
+      require(c_rb.update(in_rb).command.shoot, "initial fire_pulse");
+      c_rb.rollback_aborted_shot();
+      advance(in_rb, 0.02);
+      require(c_rb.update(in_rb).command.shoot, "aborted pulse rollback avoids false cooldown");
+    }
+
+    // temp_lost frames must not confirm entering spin mode; high-spin height lock has hysteresis.
+    {
+      auto cfg_tl = firing_config();
+      cfg_tl.spin_confirm_frames = 2;
+      hero::Controller c_tl(cfg_tl);
+      auto in_tl = sample();
+      in_tl.target->x[7] = 5.0;
+      in_tl.target->rotation_observed = true;
+      in_tl.temp_lost = true;
+      for (int i = 0; i < 4; ++i) {
+        advance(in_tl, 0.02);
+        auto d = c_tl.update(in_tl);
+        require(!d.spin && !d.command.shoot, "temp_lost frames do not advance spin confirmation");
+      }
+
+      auto cfg_hl = firing_config();
+      cfg_hl.high_spin_threshold = 4.0;
+      cfg_hl.spin_height_lock_threshold = 0.05;
+      cfg_hl.spin_hysteresis = 0.08;
+      hero::Controller c_hl(cfg_hl);
+      auto in_hl = sample();
+      in_hl.target->armor_count = 4;
+      in_hl.target->rotation_observed = true;
+      in_hl.target->x[7] = 4.2;
+      in_hl.target->x[10] = 0.12;
+      const auto b = tools::solve_ballistic(15, 5 - in_hl.target->x[8], 0, cfg_hl.ballistic);
+      in_hl.target->x[6] = -4.2 * (cfg_hl.launch_delay + b.time);
+      auto d_enter = c_hl.update(in_hl);
+      require(d_enter.armor_id % 2 == 0, "enters height-pair lock on even pair");
+      // Dip slightly below 4.0 (to 3.85, above 3.7 exit hysteresis): must remain locked on even pair.
+      advance(in_hl, 0.02);
+      in_hl.target->x[7] = 3.85;
+      in_hl.target->x[6] += 3.141592653589793 / 2.0;
+      auto d_hold = c_hl.update(in_hl);
+      require(d_hold.armor_id % 2 == 0, "height-pair lock hysteresis holds parity near threshold");
+    }
 
     // Shooter not ready gate + hardware shot_count cooldown sync.
     hero::Controller ready_ctrl(firing_config());

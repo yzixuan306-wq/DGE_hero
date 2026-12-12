@@ -68,8 +68,10 @@ int main(int argc, char ** argv)
       armors.remove_if([](const auto & a) { return a.name == auto_aim::ArmorName::outpost; });
       auto targets = tracker.track(armors, timestamp);
       const auto ypr = tools::eulers(solver.R_gimbal2world(), 2, 1, 0);
+      hero::TelemetryExtras extras;
+      extras.tracker_session = tracker.session_id();
       auto decision = adapter.update(targets, tracker.state(), timestamp,
-        now, speed, ypr[0], ypr[1], true);
+        now, speed, ypr[0], ypr[1], true, extras);
       const auto & cmd = decision.command;
       csv << frame++ << ',' << t << ',' << tracker.state() << ',' << decision.reason << ','
           << cmd.control << ',' << cmd.shoot << ',' << cmd.yaw << ',' << cmd.pitch << ','

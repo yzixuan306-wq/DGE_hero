@@ -20,6 +20,7 @@ struct Config
   double min_speed = 10;
   double max_speed = 20;
   double launch_delay = 0.15;
+  double launch_delay_std = 0.0;      // s, trigger/feeder latency jitter for spin phase uncertainty
   double max_frame_age = 0.1;
   double max_range = 10;
   double spin_threshold = 1.5;
@@ -27,7 +28,8 @@ struct Config
   int spin_confirm_frames = 1;
   int spin_exit_confirm_frames = 1;
   double high_spin_threshold = 4.0;
-  double facing_tolerance = 0.20;
+  double facing_tolerance = 0.20;       // rad, spin-mode arrival facing window
+  double track_facing_tolerance = 0.75; // rad, non-spin tracking facing window (~43 deg)
   double position_tolerance = 0.03;
   double spin_hysteresis = 0.0;             // rad, exit margin before switching spin plate
   double plate_switch_hysteresis = 0.0;     // rad, required facing improvement outside spin mode
@@ -67,6 +69,14 @@ struct TargetState
   double pos_variance_xy = 0;
   double pos_vel_cov_xy = 0;
   double vel_variance_xy = 0;
+  double pos_z_variance = 0;
+  double pos_vel_cov_z = 0;
+  double vel_z_variance = 0;
+  // Cross-covariances between LOS-perpendicular center (p_perp, v_perp) and (angle, omega).
+  double pos_phase_cov_xy = 0;
+  double pos_omega_cov_xy = 0;
+  double vel_phase_cov_xy = 0;
+  double vel_omega_cov_xy = 0;
 };
 
 struct Input
@@ -115,6 +125,8 @@ public:
   Decision update(const Input & input);
   // Preserve the shot cooldown across target loss and mode changes.
   void reset_tracking();
+  // Roll back the software cooldown if the caller aborts a fire_pulse before transmission.
+  void rollback_aborted_shot();
 private:
   Config config_;
   int identity_ = -1;
@@ -123,13 +135,17 @@ private:
   int pending_armor_id_ = -1;
   int pending_armor_frames_ = 0;
   int locked_parity_ = -1;
+  bool height_pair_locked_ = false;
   bool spin_active_ = false;
   int spin_enter_frames_ = 0;
   int spin_exit_frames_ = 0;
   std::optional<double> last_image_time_;
   std::optional<double> last_now_;
   std::optional<double> last_shot_;
+  std::optional<double> prev_last_shot_;
+  bool can_rollback_shot_ = false;
   std::optional<double> filtered_speed_;
+  std::optional<double> last_raw_speed_;
   std::optional<uint32_t> last_shot_count_;
 };
 double wrap_angle(double angle);
