@@ -5,8 +5,10 @@
 #include <yaml-cpp/yaml.h>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <random>
+#include <stdexcept>
 
 #include "tasks/auto_aim/classifier.hpp"
 #include "tools/img_tools.hpp"
@@ -14,15 +16,71 @@
 
 namespace auto_aim
 {
+float YOLOV8::parse_score_threshold(const YAML::Node & yaml)
+{
+  const auto node = yaml["score_threshold"];
+  if (!node.IsDefined()) {
+    return kDefaultScoreThreshold;
+  }
+  if (!node.IsScalar()) {
+    throw std::invalid_argument("[YOLOV8] Invalid 'score_threshold': expected scalar value in (0, 1)");
+  }
+
+  double raw_value = 0.0;
+  try {
+    raw_value = node.as<double>();
+  } catch (const YAML::Exception & e) {
+    throw std::invalid_argument(
+      std::string("[YOLOV8] Failed to parse 'score_threshold': ") + e.what());
+  }
+
+  if (!std::isfinite(raw_value) || raw_value <= 0.0 || raw_value >= 1.0) {
+    throw std::invalid_argument(
+      "[YOLOV8] Invalid 'score_threshold': expected finite value in (0, 1)");
+  }
+
+  const float threshold = static_cast<float>(raw_value);
+  if (!std::isfinite(threshold) || threshold <= 0.0f || threshold >= 1.0f) {
+    throw std::invalid_argument(
+      "[YOLOV8] Invalid 'score_threshold': value collapses outside float (0, 1)");
+  }
+  return threshold;
+}
+
+double YOLOV8::parse_min_confidence(const YAML::Node & yaml)
+{
+  const auto node = yaml["min_confidence"];
+  if (!node || !node.IsScalar()) {
+    throw std::invalid_argument("[YOLOV8] Missing or invalid 'min_confidence' in config");
+  }
+
+  double raw_value = 0.0;
+  try {
+    raw_value = node.as<double>();
+  } catch (const YAML::Exception & e) {
+    throw std::invalid_argument(
+      std::string("[YOLOV8] Failed to parse 'min_confidence': ") + e.what());
+  }
+
+  if (!std::isfinite(raw_value) || raw_value <= 0.0 || raw_value >= 1.0) {
+    throw std::invalid_argument(
+      "[YOLOV8] Invalid 'min_confidence': expected finite value in (0, 1)");
+  }
+  return raw_value;
+}
+
 YOLOV8::YOLOV8(const std::string & config_path, bool debug)
-: classifier_(config_path), detector_(config_path), debug_(debug)
+: score_threshold_(parse_score_threshold(YAML::LoadFile(config_path))),
+  min_confidence_(parse_min_confidence(YAML::LoadFile(config_path))),
+  classifier_(config_path),
+  detector_(config_path),
+  debug_(debug)
 {
   auto yaml = YAML::LoadFile(config_path);
 
   model_path_ = yaml["yolov8_model_path"].as<std::string>();
   device_ = yaml["device"].as<std::string>();
   binary_threshold_ = yaml["threshold"].as<double>();
-  min_confidence_ = yaml["min_confidence"].as<double>();
   int x = 0, y = 0, width = 0, height = 0;
   x = yaml["roi"]["x"].as<int>();
   y = yaml["roi"]["y"].as<int>();
@@ -124,7 +182,8 @@ std::list<Armor> YOLOV8::parse(
     cv::Point max_point;
     cv::minMaxLoc(scores, nullptr, &score, nullptr, &max_point);
 
-    if (score < score_threshold_) continue;
+    const float score_f = static_cast<float>(score);
+    if (!(score_f > score_threshold_)) continue;
 
     auto x = xywh.at<float>(0);
     auto y = xywh.at<float>(1);
@@ -142,7 +201,7 @@ std::list<Armor> YOLOV8::parse(
       armor_key_points.push_back(kp);
     }
     ids.emplace_back(max_point.x);
-    confidences.emplace_back(score);
+    confidences.emplace_back(score_f);
     boxes.emplace_back(left, top, width, height);
     armors_key_points.emplace_back(armor_key_points);
   }

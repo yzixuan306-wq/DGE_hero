@@ -1,8 +1,7 @@
-# Hero（英雄机器人）保守仿真配置，覆盖当前全部 74 个可配置字段。
-# 从 DGE 算法项目根目录启动（包含算法专属叠加插件）：
-# ./scripts/run_daedalus_hero.sh --release
+# Hero（英雄机器人）仿真配置
+# 从 DGE 算法项目根目录执行 ./scripts/run_daedalus_hero.sh
 # 已有 ROS2 启动命令也可在前面加上同一个 DAEDALUS_CONFIG 环境变量。
-# 初速按用户指定为 14 m/s；运动、PID、摩擦和 Cd 是未经实机标定的仿真起点。
+# 初速见下方 projectile.speed。运动、PID、摩擦和 Cd 是未经实机标定的仿真起点。
 # 42mm 发光弹丸尺寸/质量参考 RMUC 2026 规则手册 V1.4.2 第 4.6.2 节：
 # https://bbs-web-static.robomaster.com/1f59fe9c9d154752a5e456e1f7139d4c1777519819115/RoboMaster%202026%20University%20Championship%20Rule%20Manual%20V1.4.2%EF%BC%8820260430%EF%BC%89.pdf
 # 自瞄解算端须同步初速、弹丸质量/直径与空气阻力模型。
@@ -73,17 +72,17 @@ blue_infantry_armor_height_offsets_m = [0.0, 0.05, 0.0, 0.05]
 blue_hero_armor_height_offsets_m = [0.0, 0.0, 0.0, 0.0]
 
 [vehicle]
-# 此组参数为英雄低速调试选择，未依据某台实车做动力学辨识。
-rotation_speed = 8.0  # rad/s，约 86°/s
+# 此组参数用于仿真移动调试，未依据某台实车做动力学辨识。
+rotation_speed = 7.0  # rad/s，约 86°/s
 yaw_acceleration = 3.0        # rad/s²，静止到旋转上限约 0.5 s
 tilt_rotation_speed = 0.2     # rad/s，约 11.5°/s，人工姿态扰动速度
 gimbal_rotation_speed = 1.0   # rad/s，约 57°/s，手动云台速度
 gimbal_pitch_limit = 0.523599 # rad，±30°，仿真软限位，非实机机械行程
-# 加速键将速度/加速度乘以 2：常规 1 m/s，加速档名义 2 m/s。
+# 加速键将速度/加速度乘以 2：常规上限参数 30 m/s，加速档名义 60 m/s。
 # max_speed 是加速曲线参数，不是刚性限速；外力可能使速度超出。
-max_speed =15.0         # m/s
-linear_acceleration = 5.0   # m/s²，加速档起步指令为 3 m/s²
-acceleration_exponent = 2.0   # 无量纲：a(v)=a0*[1-(|v|/vmax)^n]
+max_speed = 7.0            # m/s，常规速度上限参数
+linear_acceleration = 6.0  # m/s²，加速档起步指令为 24 m/s²
+acceleration_exponent = 8.0   # 无量纲：a(v)=a0*[1-(|v|/vmax)^n]
 
 [vehicle.gimbal_pid.yaw]
 # 当前 PID 将 rad 角度误差转换为 rad/s 速度，再直接积分角度。
@@ -108,6 +107,7 @@ half_wheelbase_m = 0.18       # m
 half_trackwidth_m = 0.15      # m
 
 [projectile]
+visible = false              # 隐藏新发射的弹丸，保留物理运动和碰撞。改为 true 可恢复显示。
 # 英雄使用 42mm 级弹丸；发射机构读取这一组全局参数。
 lifetime = 4.0               # s，仅为实体清理时间
 speed = 11.0             # m/s，用户指定；炮口相对底盘的初速

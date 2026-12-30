@@ -1,12 +1,13 @@
 # 仿真专用；相机内外参由 Talos 每帧覆盖。弹速/阻力/冷却对应 hero_sim.toml。
 enemy_color: blue
-yolo_name: yolov8
+yolo_name: yolov5  # 可选 yolov5、yolo11、yolov8
 classify_model: assets/tiny_resnet.onnx
 yolo11_model_path: assets/yolo11.xml
 yolov8_model_path: assets/yolov8.xml
-yolov5_model_path: assets/yolov5.cix
+yolov5_model_path: assets/yolov5.xml
 device: CPU
-min_confidence: 0.65
+score_threshold: 0.70  # OpenVINO YOLO 检测框置信度阈值（解析与 NMS 共用）
+min_confidence: 0.65   # YOLOv8 数字分类阈值、YOLO11 类别阈值，YOLOv5 不使用
 use_traditional: false
 roi:
   x: 420

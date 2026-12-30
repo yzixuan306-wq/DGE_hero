@@ -9,7 +9,15 @@ using namespace std::chrono_literals;
 namespace io
 {
 HikRobot::HikRobot(double exposure_ms, double gain, const std::string & vid_pid)
-: exposure_us_(exposure_ms * 1e3), gain_(gain), queue_(1), daemon_quit_(false), vid_(-1), pid_(-1)
+: exposure_us_(exposure_ms * 1e3),
+  gain_(gain),
+  daemon_quit_(false),
+  handle_(nullptr),
+  capturing_(false),
+  capture_quit_(false),
+  queue_(1),
+  vid_(-1),
+  pid_(-1)
 {
   set_vid_pid(vid_pid);
   if (libusb_init(NULL)) tools::logger()->warn("Unable to init libusb!");
@@ -17,15 +25,22 @@ HikRobot::HikRobot(double exposure_ms, double gain, const std::string & vid_pid)
   daemon_thread_ = std::thread{[this] {
     tools::logger()->info("HikRobot's daemon thread started.");
 
-    capture_start();
+    if (!daemon_quit_) capture_start();
 
     while (!daemon_quit_) {
-      std::this_thread::sleep_for(100ms);
+      {
+        std::unique_lock<std::mutex> lock(daemon_mutex_);
+        if (daemon_cv_.wait_for(lock, 100ms, [this] { return daemon_quit_.load(); })) {
+          break;
+        }
+      }
 
       if (capturing_) continue;
 
       capture_stop();
+      if (daemon_quit_) break;
       reset_usb();
+      if (daemon_quit_) break;
       capture_start();
     }
 
@@ -37,24 +52,57 @@ HikRobot::HikRobot(double exposure_ms, double gain, const std::string & vid_pid)
 
 HikRobot::~HikRobot()
 {
-  daemon_quit_ = true;
+  stop();
   if (daemon_thread_.joinable()) daemon_thread_.join();
   tools::logger()->info("HikRobot destructed.");
 }
 
+void HikRobot::stop()
+{
+  {
+    std::lock_guard<std::mutex> lock(daemon_mutex_);
+    daemon_quit_.store(true);
+    capture_quit_.store(true);
+  }
+  queue_.close();
+  daemon_cv_.notify_all();
+}
+
 void HikRobot::read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
 {
+  img.release();
+  timestamp = {};
   CameraData data;
   queue_.pop(data);
 
-  img = data.img;
+  img = std::move(data.img);
   timestamp = data.timestamp;
+}
+
+bool HikRobot::read(
+  cv::Mat & img, std::chrono::steady_clock::time_point & timestamp,
+  std::chrono::milliseconds timeout)
+{
+  img.release();
+  timestamp = {};
+  CameraData data;
+  if (!queue_.pop_for(data, timeout)) {
+    return false;
+  }
+
+  img = std::move(data.img);
+  timestamp = data.timestamp;
+  return !img.empty();
 }
 
 void HikRobot::capture_start()
 {
   capturing_ = false;
-  capture_quit_ = false;
+  {
+    std::lock_guard<std::mutex> lock(daemon_mutex_);
+    if (daemon_quit_) return;
+    capture_quit_.store(false);
+  }
 
   unsigned int ret;
 
@@ -70,11 +118,15 @@ void HikRobot::capture_start()
     return;
   }
 
+  if (daemon_quit_) return;
+
   ret = MV_CC_CreateHandle(&handle_, device_list.pDeviceInfo[0]);
   if (ret != MV_OK) {
     tools::logger()->warn("MV_CC_CreateHandle failed: {:#x}", ret);
     return;
   }
+
+  if (daemon_quit_) return;
 
   ret = MV_CC_OpenDevice(handle_);
   if (ret != MV_OK) {
@@ -89,22 +141,29 @@ void HikRobot::capture_start()
   set_float_value("Gain", gain_);
   MV_CC_SetFrameRate(handle_, 150);
 
+  if (daemon_quit_) return;
+
   ret = MV_CC_StartGrabbing(handle_);
   if (ret != MV_OK) {
     tools::logger()->warn("MV_CC_StartGrabbing failed: {:#x}", ret);
     return;
   }
 
+  {
+    std::lock_guard<std::mutex> lock(daemon_mutex_);
+    if (daemon_quit_ || capture_quit_) return;
+    capturing_ = true;
+  }
+
   capture_thread_ = std::thread{[this] {
     tools::logger()->info("HikRobot's capture thread started.");
-
-    capturing_ = true;
 
     MV_FRAME_OUT raw;
     MV_CC_PIXEL_CONVERT_PARAM cvt_param;
 
-    while (!capture_quit_) {
+    while (!capture_quit_ && !daemon_quit_) {
       std::this_thread::sleep_for(1ms);
+      if (capture_quit_ || daemon_quit_) break;
 
       unsigned int ret;
       unsigned int nMsec = 100;
@@ -112,6 +171,11 @@ void HikRobot::capture_start()
       ret = MV_CC_GetImageBuffer(handle_, &raw, nMsec);
       if (ret != MV_OK) {
         tools::logger()->warn("MV_CC_GetImageBuffer failed: {:#x}", ret);
+        break;
+      }
+
+      if (capture_quit_ || daemon_quit_) {
+        (void)MV_CC_FreeImageBuffer(handle_, &raw);
         break;
       }
 
@@ -159,26 +223,28 @@ void HikRobot::capture_stop()
 {
   capture_quit_ = true;
   if (capture_thread_.joinable()) capture_thread_.join();
+  capturing_ = false;
+  queue_.clear();
+
+  if (handle_ == nullptr) return;
 
   unsigned int ret;
 
   ret = MV_CC_StopGrabbing(handle_);
   if (ret != MV_OK) {
     tools::logger()->warn("MV_CC_StopGrabbing failed: {:#x}", ret);
-    return;
   }
 
   ret = MV_CC_CloseDevice(handle_);
   if (ret != MV_OK) {
     tools::logger()->warn("MV_CC_CloseDevice failed: {:#x}", ret);
-    return;
   }
 
   ret = MV_CC_DestroyHandle(handle_);
   if (ret != MV_OK) {
     tools::logger()->warn("MV_CC_DestroyHandle failed: {:#x}", ret);
-    return;
   }
+  handle_ = nullptr;
 }
 
 void HikRobot::set_float_value(const std::string & name, double value)

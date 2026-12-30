@@ -5,7 +5,10 @@ hero_resolve_openvino() {
   local hero_config hero_lib
   local -a hero_configs=()
   if [[ -n "${HERO_OPENVINO_DIR:-}" ]]; then
-    hero_configs+=("$HERO_OPENVINO_DIR/OpenVINOConfig.cmake")
+    # Accept either the CMake directory, runtime directory, or archive root.
+    hero_configs+=("$HERO_OPENVINO_DIR/OpenVINOConfig.cmake"
+      "$HERO_OPENVINO_DIR/cmake/OpenVINOConfig.cmake"
+      "$HERO_OPENVINO_DIR/runtime/cmake/OpenVINOConfig.cmake")
   else
     hero_configs+=("$hero_root/.deps/openvino-cpp/runtime/cmake/OpenVINOConfig.cmake")
     for hero_config in "$hero_root"/../*/.deps/openvino-cpp/runtime/cmake/OpenVINOConfig.cmake; do

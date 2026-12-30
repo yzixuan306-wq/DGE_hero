@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <stdexcept>
 
 #include "tools/img_tools.hpp"
 #include "tools/logger.hpp"
@@ -62,15 +63,45 @@ inline float fp16_to_f32(uint16_t h)
 }
 }  // namespace
 
+float YOLOV5::parse_confidence_threshold(const YAML::Node & yaml)
+{
+  const auto node = yaml["min_confidence"];
+  if (!node || !node.IsScalar()) {
+    throw std::invalid_argument("[YOLOV5] Missing or invalid 'min_confidence' in config");
+  }
+
+  double raw_value = 0.0;
+  try {
+    raw_value = node.as<double>();
+  } catch (const YAML::Exception & e) {
+    throw std::invalid_argument(
+      std::string("[YOLOV5] Failed to parse 'min_confidence': ") + e.what());
+  }
+
+  if (!std::isfinite(raw_value) || raw_value <= 0.0 || raw_value >= 1.0) {
+    throw std::invalid_argument(
+      "[YOLOV5] Invalid 'min_confidence': expected finite value in (0, 1)");
+  }
+
+  const float threshold = static_cast<float>(raw_value);
+  if (!std::isfinite(threshold) || threshold <= 0.0f || threshold >= 1.0f) {
+    throw std::invalid_argument(
+      "[YOLOV5] Invalid 'min_confidence': value collapses outside float (0, 1)");
+  }
+  return threshold;
+}
+
 YOLOV5::YOLOV5(const std::string & config_path, bool debug)
-: debug_(debug), detector_(config_path, false)
+: debug_(debug),
+  score_threshold_(parse_confidence_threshold(YAML::LoadFile(config_path))),
+  min_confidence_(static_cast<double>(score_threshold_)),
+  detector_(config_path, false)
 {
   auto yaml = YAML::LoadFile(config_path);
 
   model_path_ = yaml["yolov5_model_path"].as<std::string>();
   device_ = yaml["device"] ? yaml["device"].as<std::string>() : "NPU";
   binary_threshold_ = yaml["threshold"].as<double>();
-  min_confidence_ = yaml["min_confidence"].as<double>();
   int x = 0, y = 0, width = 0, height = 0;
   x = yaml["roi"]["x"].as<int>();
   y = yaml["roi"]["y"].as<int>();
@@ -146,8 +177,8 @@ std::list<Armor> YOLOV5::parse_3head(double scale, const cv::Mat & bgr_img, int 
   std::vector<cv::Rect> boxes;
   std::vector<std::vector<cv::Point2f>> armors_key_points;
 
-  const float logit_thresh =
-    std::log(score_threshold_ / (1.0f - score_threshold_));
+  const double p_thresh = static_cast<double>(score_threshold_);
+  const double logit_thresh = std::log(p_thresh / (1.0 - p_thresh));
   const float inv_img_scale = static_cast<float>(1.0 / scale);
 
   for (uint32_t out_idx = 0; out_idx < 3; ++out_idx) {
@@ -168,7 +199,7 @@ std::list<Armor> YOLOV5::parse_3head(double scale, const cv::Mat & bgr_img, int 
 
     auto decode_hit = [&](auto read_chan, int gy, int gx, int a, float raw_obj_logit) {
       const float score = static_cast<float>(sigmoid(raw_obj_logit));
-      if (score < score_threshold_) return;
+      if (!(score > score_threshold_)) return;
 
       const int base_c = a * 22;
       int best_color = 0;
@@ -228,14 +259,20 @@ std::list<Armor> YOLOV5::parse_3head(double scale, const cv::Mat & bgr_img, int 
 
     if (desc.data_type == NOE_DATA_TYPE_S8) {
       const auto * ptr = reinterpret_cast<const int8_t *>(raw.data());
-      const int q_thresh = static_cast<int>(std::floor(logit_thresh * desc.scale - out_zp));
+      const bool can_prescreen = desc.scale > 0.0f;
+      const int q_thresh =
+        can_prescreen
+          ? static_cast<int>(std::clamp(
+              std::floor(logit_thresh * static_cast<double>(desc.scale) - static_cast<double>(out_zp)),
+              -1024.0, 1024.0))
+          : -1024;
       for (int gy = 0; gy < G; ++gy) {
         for (int gx = 0; gx < G; ++gx) {
           const int cell = gy * G + gx;
           for (int a = 0; a < 3; ++a) {
             const int obj_c = a * 22 + 8;
             const int8_t q_obj = head_nhwc_ ? ptr[cell * 66 + obj_c] : ptr[obj_c * HW + cell];
-            if (static_cast<int>(q_obj) < q_thresh) continue;
+            if (can_prescreen && static_cast<int>(q_obj) < q_thresh) continue;
             auto read_c = [&](int c) -> float {
               const int8_t q = head_nhwc_ ? ptr[cell * 66 + c] : ptr[c * HW + cell];
               return (static_cast<float>(q) + out_zp) * out_inv_scale;
@@ -246,14 +283,20 @@ std::list<Armor> YOLOV5::parse_3head(double scale, const cv::Mat & bgr_img, int 
       }
     } else if (desc.data_type == NOE_DATA_TYPE_U8) {
       const auto * ptr = raw.data();
-      const int q_thresh = static_cast<int>(std::floor(logit_thresh * desc.scale - out_zp));
+      const bool can_prescreen = desc.scale > 0.0f;
+      const int q_thresh =
+        can_prescreen
+          ? static_cast<int>(std::clamp(
+              std::floor(logit_thresh * static_cast<double>(desc.scale) - static_cast<double>(out_zp)),
+              -1024.0, 1024.0))
+          : -1024;
       for (int gy = 0; gy < G; ++gy) {
         for (int gx = 0; gx < G; ++gx) {
           const int cell = gy * G + gx;
           for (int a = 0; a < 3; ++a) {
             const int obj_c = a * 22 + 8;
             const uint8_t q_obj = head_nhwc_ ? ptr[cell * 66 + obj_c] : ptr[obj_c * HW + cell];
-            if (static_cast<int>(q_obj) < q_thresh) continue;
+            if (can_prescreen && static_cast<int>(q_obj) < q_thresh) continue;
             auto read_c = [&](int c) -> float {
               const uint8_t q = head_nhwc_ ? ptr[cell * 66 + c] : ptr[c * HW + cell];
               return (static_cast<float>(q) + out_zp) * out_inv_scale;
@@ -271,10 +314,10 @@ std::list<Armor> YOLOV5::parse_3head(double scale, const cv::Mat & bgr_img, int 
           for (int a = 0; a < 3; ++a) {
             const int obj_c = a * 22 + 8;
             const uint16_t h_obj = head_nhwc_ ? ptr[cell * 66 + obj_c] : ptr[obj_c * HW + cell];
-            // Positive logit_thresh (>0) rejects all negative FP16 values with a single sign-bit check.
-            if ((h_obj & 0x8000U) != 0U) continue;
+            // Only skip negative FP16 values via sign bit when logit_thresh is strictly positive (>0.5 conf).
+            if (logit_thresh > 0.0 && (h_obj & 0x8000U) != 0U) continue;
             const float raw_obj = fp16_to_f32(h_obj);
-            if (raw_obj < logit_thresh) continue;
+            if (static_cast<double>(raw_obj) < logit_thresh) continue;
             auto read_c = [&](int c) -> float {
               const uint16_t h = head_nhwc_ ? ptr[cell * 66 + c] : ptr[c * HW + cell];
               return fp16_to_f32(h);
@@ -292,7 +335,7 @@ std::list<Armor> YOLOV5::parse_3head(double scale, const cv::Mat & bgr_img, int 
           for (int a = 0; a < 3; ++a) {
             const int obj_c = a * 22 + 8;
             const float raw_obj = head_nhwc_ ? deq[cell * 66 + obj_c] : deq[obj_c * HW + cell];
-            if (raw_obj < logit_thresh) continue;
+            if (static_cast<double>(raw_obj) < logit_thresh) continue;
             auto read_c = [&](int c) -> float {
               return head_nhwc_ ? deq[cell * 66 + c] : deq[c * HW + cell];
             };
@@ -345,8 +388,8 @@ std::list<Armor> YOLOV5::parse_6head(double scale, const cv::Mat & bgr_img, int 
   std::vector<cv::Rect> boxes;
   std::vector<std::vector<cv::Point2f>> armors_key_points;
 
-  const float logit_thresh =
-    std::log(score_threshold_ / (1.0f - score_threshold_));
+  const double p_thresh = static_cast<double>(score_threshold_);
+  const double logit_thresh = std::log(p_thresh / (1.0 - p_thresh));
   const float inv_img_scale = static_cast<float>(1.0 / scale);
 
   auto read_elem = [](const tensor_desc_t & desc, const std::vector<uint8_t> & raw,
@@ -387,7 +430,7 @@ std::list<Armor> YOLOV5::parse_6head(double scale, const cv::Mat & bgr_img, int 
 
     auto decode_hit = [&](int gy, int gx, int cell, int a, float raw_obj_logit) {
       const float score = static_cast<float>(sigmoid(raw_obj_logit));
-      if (score < score_threshold_) return;
+      if (!(score > score_threshold_)) return;
 
       auto read_cls = [&](int c) -> float {
         const size_t idx = head_nhwc_ ? static_cast<size_t>(cell * 42 + c)
@@ -459,28 +502,40 @@ std::list<Armor> YOLOV5::parse_6head(double scale, const cv::Mat & bgr_img, int 
 
     if (cls_desc.data_type == NOE_DATA_TYPE_S8) {
       const auto * ptr = reinterpret_cast<const int8_t *>(cls_raw.data());
-      const int q_thresh = static_cast<int>(std::floor(logit_thresh * cls_desc.scale - cls_zp));
+      const bool can_prescreen = cls_desc.scale > 0.0f;
+      const int q_thresh =
+        can_prescreen
+          ? static_cast<int>(std::clamp(
+              std::floor(logit_thresh * static_cast<double>(cls_desc.scale) - static_cast<double>(cls_zp)),
+              -1024.0, 1024.0))
+          : -1024;
       for (int gy = 0; gy < G; ++gy) {
         for (int gx = 0; gx < G; ++gx) {
           const int cell = gy * G + gx;
           for (int a = 0; a < 3; ++a) {
             const int obj_c = a * 14;
             const int8_t q_obj = head_nhwc_ ? ptr[cell * 42 + obj_c] : ptr[obj_c * HW + cell];
-            if (static_cast<int>(q_obj) < q_thresh) continue;
+            if (can_prescreen && static_cast<int>(q_obj) < q_thresh) continue;
             decode_hit(gy, gx, cell, a, (static_cast<float>(q_obj) + cls_zp) * cls_inv_s);
           }
         }
       }
     } else if (cls_desc.data_type == NOE_DATA_TYPE_U8) {
       const auto * ptr = cls_raw.data();
-      const int q_thresh = static_cast<int>(std::floor(logit_thresh * cls_desc.scale - cls_zp));
+      const bool can_prescreen = cls_desc.scale > 0.0f;
+      const int q_thresh =
+        can_prescreen
+          ? static_cast<int>(std::clamp(
+              std::floor(logit_thresh * static_cast<double>(cls_desc.scale) - static_cast<double>(cls_zp)),
+              -1024.0, 1024.0))
+          : -1024;
       for (int gy = 0; gy < G; ++gy) {
         for (int gx = 0; gx < G; ++gx) {
           const int cell = gy * G + gx;
           for (int a = 0; a < 3; ++a) {
             const int obj_c = a * 14;
             const uint8_t q_obj = head_nhwc_ ? ptr[cell * 42 + obj_c] : ptr[obj_c * HW + cell];
-            if (static_cast<int>(q_obj) < q_thresh) continue;
+            if (can_prescreen && static_cast<int>(q_obj) < q_thresh) continue;
             decode_hit(gy, gx, cell, a, (static_cast<float>(q_obj) + cls_zp) * cls_inv_s);
           }
         }
@@ -494,7 +549,7 @@ std::list<Armor> YOLOV5::parse_6head(double scale, const cv::Mat & bgr_img, int 
             const size_t idx = head_nhwc_ ? static_cast<size_t>(cell * 42 + obj_c)
                                           : static_cast<size_t>(obj_c * HW + cell);
             const float raw_obj = read_elem(cls_desc, cls_raw, idx);
-            if (raw_obj < logit_thresh) continue;
+            if (static_cast<double>(raw_obj) < logit_thresh) continue;
             decode_hit(gy, gx, cell, a, raw_obj);
           }
         }
@@ -514,10 +569,9 @@ std::list<Armor> YOLOV5::parse(
   std::vector<cv::Rect> boxes;
   std::vector<std::vector<cv::Point2f>> armors_key_points;
   for (int r = 0; r < output.rows; r++) {
-    double score = output.at<float>(r, 8);
-    score = sigmoid(score);
+    const float score = static_cast<float>(sigmoid(output.at<float>(r, 8)));
 
-    if (score < score_threshold_) continue;
+    if (!(score > score_threshold_)) continue;
 
     std::vector<cv::Point2f> armor_key_points;
 

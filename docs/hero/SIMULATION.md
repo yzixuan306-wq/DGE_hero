@@ -27,14 +27,20 @@
 
 按 Ctrl+C 退出算法；预览窗口也可按 q。有限时长检查可用 `--duration=15`。`hero.control_hz: 0` 使用同步循环，默认 200 使用独立控制线程。
 
-脚本默认复用 `/home/zh/Demo/simulation/` 中已编译的 Bevy Hero 程序。移动到其他机器时，设置 `HERO_SIM_BINARY` 为 `dge-hero-daedalus` 的绝对路径，设置 `DAEDALUS_DIR` 为通用仿真器目录。脚本补齐 Bevy 动态库与当前 Rust 工具链库的搜索路径。`DAEDALUS_CONFIG` 可替换场景 TOML。
+通过 `run_daedalus_hero.sh` 启动时，终端会打印本次底盘运动日志的路径，文件位于 `logs/motion/`。日志按仿真帧的本地时间、队伍和机器人编号记录状态变化。平面速度取相邻世界位置的位移除以采样间隔，转速取仿真器的底盘偏航角速度。平面速度低于 0.02 m/s 且转速绝对值低于 0.05 rad/s 时记为 `stationary`。其余运动状态为原地旋转 `turning_in_place`、平移 `moving` 和边移动边旋转 `moving_and_turning`。已识别的机器人数据中断时记为 `unknown`。
 
-OpenVINO 使用 ABI-1 C++ Runtime。本机 `.deps/openvino-cpp` 是指向已有 DGE 仿真依赖的符号链接；其他机器可安装系统 OpenVINO，或设置 `HERO_OPENVINO_DIR=/path/to/openvino/runtime/cmake`。仿真构建不需要 CIX NOE、相机 SDK 或串口开发库。
+脚本优先使用本工程或原 Hero 工程的 `build/daedalus/release/dge-hero-daedalus`，也会查找通用仿真目录的 `target/release`、`target/debug` 下的 `dge-hero-daedalus`。本机通用仿真目录默认为 `/home/zh/Demo/simulation/bevy_robomaster_simulator-master`。移动到其他机器时，设置 `HERO_SIM_BINARY` 为可执行文件路径，设置 `DAEDALUS_DIR` 为包含 `assets/` 的仿真工程根目录。脚本补齐所选构建对应的 Bevy 动态库和当前 Rust 工具链库搜索路径。`DAEDALUS_CONFIG` 可替换场景 TOML。
+
+OpenVINO 使用 ABI-1 C++ Runtime。本机 `.deps/openvino-cpp` 保存本工程独立的 x86_64 OpenVINO 2024.6 C++ 运行库，不再链接其他算法工程；不要单独删除其中的 `runtime/`。移动工程时应一起保留 `.deps/`，或设置 `HERO_OPENVINO_DIR=/path/to/openvino/runtime/cmake` 后重新构建；该变量也接受 OpenVINO 安装根目录或 `runtime/` 目录。仿真构建不需要 CIX NOE、相机 SDK 或串口开发库。`run_hero_sim.sh --help` 可检查动态库能否加载。
 
 ## 配置和接口
 
+- `configs/hero_sim.toml` 的 `[projectile]` 中已设 `visible = false`。新发射的球形弹丸在预览和 Talos 图像中都隐藏，仍参与物理运动和碰撞。改为 `true` 可恢复显示。启动时检查终端中的 `projectile.visible`。
+- 隐藏弹丸时，启动脚本跳过不支持开关的旧版 Hero 程序。本机使用通用仿真器 `target/debug/daedalus`，可在仿真器目录执行 `cargo build --locked --bin daedalus` 重新构建。通用版保留蓝三高低靶和相机预览，没有旧版 Hero 的 F6/F7 叠加，可用 `./scripts/run_hero_sim.sh --display` 查看检测结果。做两组对照时，可在启动仿真器的终端先执行 `export HERO_SIM_BINARY="$HOME/Demo/simulation/bevy_robomaster_simulator-master/target/debug/daedalus"`，这样两次启动使用同一程序。取消该变量并恢复显示后可继续使用旧版叠加。
+- 蓝三高低靶由 `configs/hero_sim.toml` 中的 `player.blue_infantry_armor_height_offsets_m` 控制，按前、右、后、左填写相对原模型的米数。当前左右升高 5 厘米，前后保持原高，实际高差约 6.4 厘米。修改后需重新启动 `./scripts/run_daedalus_hero.sh`。旧版 Hero 仿真程序忽略此字段，启动脚本在英雄场景下用 `bwrap` 为该进程挂载只读模型副本，依赖 Python 3.11 的 `tomllib` 或 Python 3.10 的 `toml` 包。支持此字段的新版直接使用配置。
 - `configs/hero_sim.yaml`：算法配置。`simulation.bullet_speed: 11.0`、`hero.launch_delay: 0`、`hero.min_interval: 1.0` 以及重力/阻力与 `configs/hero_sim.toml` 对齐。改变场景弹道时要同步修改算法配置。
-- 仿真使用 CPU/OpenVINO YOLOv8 和项目中的 `assets/yolov8.xml/.bin`。目标跟踪、优先级和英雄控制器来自这次提供的源码。NPU 的 `.cix` 文件不能直接在本机 CPU 上运行；该测试不代表 NPU 推理性能。
+- 仿真默认使用 CPU/OpenVINO YOLOv5，加载 `assets/yolov5.xml` 和同名 `.bin`。在 `configs/hero_sim.yaml` 中将 `yolo_name` 设为 `yolov5`、`yolo11` 或 `yolov8`，重启算法即可切换。启动日志中的 `[Hero][Sim] OpenVINO model=` 显示实际选用的模型。
+- YOLOv5 直接预测颜色和编号，对目标置信度应用 `score_threshold`，默认 0.70。实机 NPU 继续使用独立的 `configs/hero.yaml` 和 `.cix` 模型。
 - `simulation.ipc` 默认 `/tmp/talos_ipc`。同一前缀只能有一个控制客户端；Hero 和 MPC 应轮流接入。
 - 每帧同步读取图像、姿态、内参及相机相对枪口外参。仿真 Solver 的参考原点是枪口，`imu_time_offset` 使用 0；这里不使用实机占位标定，也不把帧间空轮询当作断连。
 - 输入姿态的世界坐标为前/左/上。控制 yaw/pitch 从 rad 转为 Talos 的 degree，pitch 保持向下为正；不重复施加仿真器内部的炮管安装偏角。
@@ -51,7 +57,7 @@ ctest --test-dir build-hero-sim --output-on-failure
 python3 tests/hero_sim_smoke.py
 ```
 
-8 项 CTest 覆盖控制核心、原生 Solver/Tracker/Adapter 集成、Talos 握手/独占/重启/超时/射击清除、坐标转换与可视化、EKF 稳定性、空间关联、非旋转目标选板和捕获期漏检。集成测试由 CMake 生成红方、禁发、无暂丢保持的固定测试配置，避免用运行配置替代测试前提。
+CTest 覆盖控制核心、原生 Solver/Tracker/Adapter 集成、Talos 握手/独占/重启/超时/射击清除、坐标转换与可视化、EKF 稳定性、空间关联、非旋转目标选板、捕获期漏检和推理后处理。YOLOv5 仿真测试包括空画面推理、置信度过滤、重叠框抑制、装甲板分类和角点顺序。集成测试由 CMake 生成红方、禁发、无暂丢保持的固定测试配置，避免用运行配置替代测试前提。
 
 可用已知标定的配对视频图像测试完整检测流程：
 

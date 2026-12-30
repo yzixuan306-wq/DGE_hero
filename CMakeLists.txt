@@ -20,7 +20,7 @@ if(SP_HERO_CORE_ONLY)
   return()
 endif()
 
-find_package(OpenCV REQUIRED)
+find_package(OpenCV 4 REQUIRED)
 find_package(fmt REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(spdlog REQUIRED)

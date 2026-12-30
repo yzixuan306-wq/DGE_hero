@@ -31,9 +31,28 @@ Camera::Camera(const std::string & config_path)
   }
 }
 
+Camera::Camera(std::unique_ptr<CameraBase> camera) : camera_(std::move(camera))
+{
+  if (!camera_) {
+    throw std::invalid_argument("Camera requires a non-null CameraBase instance");
+  }
+}
+
 void Camera::read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp)
 {
   camera_->read(img, timestamp);
+}
+
+bool Camera::read(
+  cv::Mat & img, std::chrono::steady_clock::time_point & timestamp,
+  std::chrono::milliseconds timeout)
+{
+  return camera_->read(img, timestamp, timeout);
+}
+
+void Camera::stop()
+{
+  if (camera_) camera_->stop();
 }
 
 }  // namespace io

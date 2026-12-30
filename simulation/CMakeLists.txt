@@ -1,4 +1,4 @@
-find_package(OpenCV REQUIRED)
+find_package(OpenCV 4 REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(fmt REQUIRED)
 find_package(spdlog REQUIRED)
@@ -28,7 +28,8 @@ add_library(hero_sim_core STATIC
   ${SIM_ROOT}/tools/img_tools.cpp
   ${SIM_ROOT}/tools/logger.cpp
   ${SIM_ROOT}/tools/exiter.cpp
-  inference/yolo.cpp inference/yolov8.cpp talos_client.cpp runtime.cpp)
+  inference/yolo.cpp inference/yolo11.cpp inference/yolov5.cpp inference/yolov8.cpp
+  talos_client.cpp runtime.cpp)
 target_include_directories(hero_sim_core PUBLIC "${SIM_ROOT}" ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(hero_sim_core PUBLIC Eigen3::Eigen ${OpenCV_LIBS} fmt::fmt
   spdlog::spdlog yaml-cpp openvino::runtime nlohmann_json::nlohmann_json Threads::Threads)
@@ -51,4 +52,20 @@ if(BUILD_TESTING)
       add_test(NAME ${test} COMMAND ${test} "${SIM_ROOT}/configs/hero_sim.yaml")
     endif()
   endforeach()
+  add_executable(hero_camera_exit_test "${SIM_ROOT}/tests/hero_camera_exit_test.cpp")
+  target_link_libraries(hero_camera_exit_test PRIVATE hero_sim_core)
+  add_test(NAME hero_camera_exit_test COMMAND hero_camera_exit_test)
+  set_tests_properties(hero_camera_exit_test PROPERTIES TIMEOUT 15)
+
+  add_executable(hero_yolov5_confidence_test
+    "${SIM_ROOT}/tests/hero_yolov5_confidence_test.cpp"
+    "${SIM_ROOT}/tasks/auto_aim/yolos/yolov5.cpp")
+  target_include_directories(hero_yolov5_confidence_test PRIVATE "${SIM_ROOT}/tests/stubs")
+  target_link_libraries(hero_yolov5_confidence_test PRIVATE hero_sim_core)
+  add_test(NAME hero_yolov5_confidence_test COMMAND hero_yolov5_confidence_test "${SIM_ROOT}")
+
+  add_executable(hero_sim_fix_test "${SIM_ROOT}/tests/hero_sim_fix_test.cpp")
+  target_link_libraries(hero_sim_fix_test PRIVATE hero_sim_core)
+  add_test(NAME hero_sim_fix_test COMMAND hero_sim_fix_test "${SIM_ROOT}")
+  set_tests_properties(hero_sim_fix_test PROPERTIES TIMEOUT 30)
 endif()

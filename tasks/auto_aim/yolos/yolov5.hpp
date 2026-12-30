@@ -11,12 +11,21 @@
 #include "tasks/auto_aim/yolo.hpp"
 #include "tasks/auto_aim/yolos/noe_engine.hpp"
 
+namespace YAML
+{
+class Node;
+}
+
 namespace auto_aim
 {
 class YOLOV5 : public YOLOBase
 {
 public:
   YOLOV5(const std::string & config_path, bool debug);
+
+  static float parse_confidence_threshold(const YAML::Node & yaml);
+  float confidence_threshold() const { return score_threshold_; }
+  float nms_threshold() const { return nms_threshold_; }
 
   std::list<Armor> detect(const cv::Mat & bgr_img, int frame_count) override;
 
@@ -31,7 +40,7 @@ private:
 
   const int class_num_ = 13;
   const float nms_threshold_ = 0.3f;
-  const float score_threshold_ = 0.7f;
+  float score_threshold_ = 0.7f;
   double min_confidence_, binary_threshold_;
 
   NoeEngine engine_;

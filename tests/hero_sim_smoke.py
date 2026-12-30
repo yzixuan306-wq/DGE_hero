@@ -76,7 +76,7 @@ def main():
                 profile = yaml.safe_load((ROOT/'configs/hero_sim.yaml').read_text())
                 profile['simulation'].update(ipc=prefix, udp=0, overlay_udp=overlay_port, image_hz=0, jsonl=str(output))
                 if args.image: profile['enemy_color'] = original['enemy_color']
-                for key in ('classify_model', 'yolov8_model_path'):
+                for key in ('classify_model', 'yolo11_model_path', 'yolov8_model_path', 'yolov5_model_path'):
                     profile[key] = str(ROOT/profile[key])
                 config_path = Path(temp)/'config.yaml'
                 config_path.write_text(yaml.safe_dump(profile))

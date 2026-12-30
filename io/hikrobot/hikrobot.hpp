@@ -3,6 +3,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <opencv2/opencv.hpp>
 #include <string>
 #include <thread>
@@ -19,6 +21,10 @@ public:
   HikRobot(double exposure_ms, double gain, const std::string & vid_pid);
   ~HikRobot() override;
   void read(cv::Mat & img, std::chrono::steady_clock::time_point & timestamp) override;
+  bool read(
+    cv::Mat & img, std::chrono::steady_clock::time_point & timestamp,
+    std::chrono::milliseconds timeout) override;
+  void stop() override;
 
 private:
   struct CameraData
@@ -32,6 +38,8 @@ private:
 
   std::thread daemon_thread_;
   std::atomic<bool> daemon_quit_;
+  std::mutex daemon_mutex_;
+  std::condition_variable daemon_cv_;
 
   void * handle_;
   std::thread capture_thread_;

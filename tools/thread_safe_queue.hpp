@@ -1,11 +1,13 @@
 #ifndef TOOLS__THREAD_SAFE_QUEUE_HPP
 #define TOOLS__THREAD_SAFE_QUEUE_HPP
 
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <iostream>
 #include <mutex>
 #include <queue>
+#include <utility>
 
 namespace tools
 {
@@ -22,6 +24,7 @@ public:
   void push(const T & value)
   {
     std::unique_lock<std::mutex> lock(mutex_);
+    if (closed_) return;
 
     if (queue_.size() >= max_size_) {
       if (PopWhenFull) {
@@ -40,15 +43,50 @@ public:
   {
     std::unique_lock<std::mutex> lock(mutex_);
 
-    not_empty_condition_.wait(lock, [this] { return !queue_.empty(); });
+    not_empty_condition_.wait(lock, [this] { return closed_ || !queue_.empty(); });
 
-    if (queue_.empty()) {
-      std::cerr << "Error: Attempt to pop from an empty queue." << std::endl;
+    if (closed_ || queue_.empty()) {
       return;
     }
 
     value = queue_.front();
     queue_.pop();
+  }
+
+  template <typename Rep, typename Period>
+  bool pop_for(T & value, const std::chrono::duration<Rep, Period> & timeout)
+  {
+    std::unique_lock<std::mutex> lock(mutex_);
+    const auto clamped =
+      timeout < std::chrono::duration<Rep, Period>::zero()
+        ? std::chrono::duration<Rep, Period>::zero()
+        : timeout;
+
+    if (!not_empty_condition_.wait_for(
+          lock, clamped, [this] { return closed_ || !queue_.empty(); })) {
+      return false;
+    }
+
+    if (closed_ || queue_.empty()) {
+      return false;
+    }
+
+    value = std::move(queue_.front());
+    queue_.pop();
+    return true;
+  }
+
+  void close()
+  {
+    std::unique_lock<std::mutex> lock(mutex_);
+    closed_ = true;
+    not_empty_condition_.notify_all();
+  }
+
+  bool closed() const
+  {
+    std::unique_lock<std::mutex> lock(mutex_);
+    return closed_;
   }
 
   T pop()
@@ -104,6 +142,7 @@ private:
   mutable std::mutex mutex_;
   std::condition_variable not_empty_condition_;
   std::function<void(void)> full_handler_;
+  bool closed_ = false;
 };
 
 }  // namespace tools

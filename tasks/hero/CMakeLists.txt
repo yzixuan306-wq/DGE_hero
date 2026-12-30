@@ -27,5 +27,21 @@ if(NOT SP_HERO_CORE_ONLY)
         ${OpenCV_LIBS} fmt::fmt spdlog::spdlog util)
       add_test(NAME hero_cboard_test COMMAND hero_cboard_test)
     endif()
+    add_executable(hero_camera_exit_test ${PROJECT_SOURCE_DIR}/tests/hero_camera_exit_test.cpp)
+    target_compile_definitions(hero_camera_exit_test PRIVATE HERO_CAMERA_TEST_WITH_IO_CAMERA=1)
+    target_link_libraries(hero_camera_exit_test PRIVATE io tools ${OpenCV_LIBS} fmt::fmt spdlog::spdlog)
+    add_test(NAME hero_camera_exit_test COMMAND hero_camera_exit_test)
+    set_tests_properties(hero_camera_exit_test PROPERTIES TIMEOUT 15)
+
+    add_executable(hero_yolov5_confidence_test
+      ${PROJECT_SOURCE_DIR}/tests/hero_yolov5_confidence_test.cpp
+      ${PROJECT_SOURCE_DIR}/tasks/auto_aim/yolos/yolov5.cpp
+      ${PROJECT_SOURCE_DIR}/tasks/auto_aim/armor.cpp
+      ${PROJECT_SOURCE_DIR}/tasks/auto_aim/classifier.cpp
+      ${PROJECT_SOURCE_DIR}/tasks/auto_aim/detector.cpp)
+    target_include_directories(hero_yolov5_confidence_test PRIVATE ${CIX_NOE_INCLUDE_DIR})
+    target_link_libraries(hero_yolov5_confidence_test PRIVATE
+      tools yaml-cpp ${OpenCV_LIBS} fmt::fmt spdlog::spdlog)
+    add_test(NAME hero_yolov5_confidence_test COMMAND hero_yolov5_confidence_test ${PROJECT_SOURCE_DIR})
   endif()
 endif()

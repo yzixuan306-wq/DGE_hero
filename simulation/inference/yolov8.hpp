@@ -12,13 +12,26 @@
 #include "tasks/auto_aim/detector.hpp"
 #include "tasks/auto_aim/yolo.hpp"
 
+namespace YAML
+{
+class Node;
+}
+
 namespace auto_aim
 {
 
 class YOLOV8 : public YOLOBase
 {
 public:
+  static constexpr float kDefaultScoreThreshold = 0.7f;
+
   YOLOV8(const std::string & config_path, bool debug);
+
+  static float parse_score_threshold(const YAML::Node & yaml);
+  static double parse_min_confidence(const YAML::Node & yaml);
+  float score_threshold() const { return score_threshold_; }
+  double min_confidence() const { return min_confidence_; }
+  float nms_threshold() const { return nms_threshold_; }
 
   std::list<Armor> detect(const cv::Mat & bgr_img, int frame_count) override;
 
@@ -26,6 +39,9 @@ public:
     double scale, cv::Mat & output, const cv::Mat & bgr_img, int frame_count) override;
 
 private:
+  float score_threshold_ = kDefaultScoreThreshold;
+  double min_confidence_ = 0.0;
+
   Classifier classifier_;
   Detector detector_;
 
@@ -34,9 +50,8 @@ private:
   bool debug_, use_roi_;
 
   const int class_num_ = 2;
-  const float nms_threshold_ = 0.3;
-  const float score_threshold_ = 0.7;
-  double min_confidence_, binary_threshold_;
+  const float nms_threshold_ = 0.3f;
+  double binary_threshold_;
 
   ov::Core core_;
   ov::CompiledModel compiled_model_;

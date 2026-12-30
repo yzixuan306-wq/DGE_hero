@@ -25,6 +25,7 @@ using HeroCamera = io::Camera;
 #include "tasks/auto_aim/tracker.hpp"
 #include "tasks/auto_aim/yolo.hpp"
 #include "tasks/hero/adapter.hpp"
+#include "tasks/hero/camera_read_policy.hpp"
 #include "tools/exiter.hpp"
 #include "tools/logger.hpp"
 #include "tools/math_tools.hpp"
@@ -161,6 +162,10 @@ int main(int argc, char ** argv)
 #else
     HeroCamera camera(config_path);
 #endif
+    auto request_stop = [&]() {
+      stop_all.store(true);
+      camera.stop();
+    };
 
     auto fresh = [&](const io::CBoardState & state, auto now) {
       const double imu_age = hero::seconds(now) - hero::seconds(state.imu_time);
@@ -308,9 +313,7 @@ int main(int argc, char ** argv)
       uint64_t logged_session = 0;
       std::string logged_state;
       bool logged_rejection = false;
-#ifdef SP_HERO_SIM
-      auto last_camera_frame = std::chrono::steady_clock::now();
-#endif
+      std::optional<std::chrono::steady_clock::time_point> last_valid_frame_time;
       const auto imu_time_delta = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
         std::chrono::duration<double>(imu_offset));
 
@@ -318,34 +321,41 @@ int main(int argc, char ** argv)
 #ifdef SP_HERO_SIM
         if (duration > 0 && std::chrono::duration<double>(
               std::chrono::steady_clock::now() - sim_start).count() >= duration) {
-          stop_all.store(true);
+          request_stop();
           break;
         }
 #endif
         cv::Mat image;
         std::chrono::steady_clock::time_point timestamp;
-        camera.read(image, timestamp);
-        if (image.empty()) {
-#ifdef SP_HERO_SIM
-          // Talos poll is nonblocking; an empty poll between frames is not camera loss.
-          if (std::chrono::duration<double>(std::chrono::steady_clock::now() - last_camera_frame).count()
-              <= hero_config.max_frame_age) {
-            std::this_thread::sleep_for(1ms);
-            continue;
+        const auto read_start = std::chrono::steady_clock::now();
+        const auto read_timeout = hero::next_camera_read_timeout(
+          last_valid_frame_time, read_start, hero_config.max_frame_age);
+        const bool got_frame = camera.read(image, timestamp, read_timeout);
+        if (!got_frame || image.empty()) {
+          const auto now = std::chrono::steady_clock::now();
+          const auto action = hero::classify_empty_camera_read(
+            stop_all.load() || exiter.exit(), last_valid_frame_time, now,
+            hero_config.max_frame_age);
+          if (action == hero::EmptyReadAction::kExit) break;
+          if (action == hero::EmptyReadAction::kInvalidate) {
+            last_valid_frame_time.reset();
+            ++reset_generation;
+            publish_invalid_snapshot(reset_generation);
+            was_enabled = false;
           }
-#endif
-          ++reset_generation;
-          publish_invalid_snapshot(reset_generation);
-          was_enabled = false;
-          std::this_thread::sleep_for(10ms);
+          const auto min_wait = std::min(read_timeout, 10ms);
+          const auto elapsed = now - read_start;
+          if (elapsed < min_wait) {
+            std::this_thread::sleep_for(min_wait - elapsed);
+          }
           continue;
         }
 #ifdef SP_HERO_SIM
-        last_camera_frame = std::chrono::steady_clock::now();
         const auto sim_frame = camera.frame();
         vision_solver.set_camera_calibration(sim_frame->K, sim_frame->D,
           sim_frame->camera_to_gun, sim_frame->camera_relative_muzzle);
         if (camera.new_generation()) {
+          last_valid_frame_time.reset();
           was_enabled = false;
           ++reset_generation;
           publish_invalid_snapshot(reset_generation);
@@ -355,11 +365,13 @@ int main(int argc, char ** argv)
         const auto pre_now = std::chrono::steady_clock::now();
         const bool enabled = fresh(state, pre_now) && mode_supported(state.mode);
         if (!enabled) {
+          last_valid_frame_time.reset();
           ++reset_generation;
           publish_invalid_snapshot(reset_generation);
           was_enabled = false;
           continue;
         }
+        last_valid_frame_time = timestamp;
         if (!was_enabled || state.mode != previous_mode) {
           tracker = std::make_unique<auto_aim::Tracker>(config_path, vision_solver);
           ++reset_generation;
@@ -482,14 +494,16 @@ int main(int argc, char ** argv)
     // Stop and join before referenced solvers, lambdas and state leave scope on an exception.
     struct JoinWorkers {
       std::atomic<bool> & stop;
+      HeroCamera & camera;
       std::thread & control;
       std::thread & vision;
       ~JoinWorkers() {
         stop.store(true);
+        camera.stop();
         if (vision.joinable()) vision.join();
         if (control.joinable()) control.join();
       }
-    } join_workers{stop_all, control_thread, vision_thread};
+    } join_workers{stop_all, camera, control_thread, vision_thread};
 
     if (async_control) {
       const auto period = std::chrono::microseconds(1000000 / control_hz);
@@ -515,8 +529,11 @@ int main(int argc, char ** argv)
         } catch (const std::exception & e) {
           control_error = std::current_exception();
           tools::logger()->error("[Hero][Control] {}", e.what());
-          stop_all.store(true);
+        } catch (...) {
+          control_error = std::current_exception();
+          tools::logger()->error("[Hero][Control] Unknown exception");
         }
+        request_stop();
       });
     }
 
@@ -526,7 +543,7 @@ int main(int argc, char ** argv)
           run_vision_loop();
         } catch (...) {
           vision_error = std::current_exception();
-          stop_all.store(true);
+          request_stop();
         }
       });
       while (!stop_all.load() && !exiter.exit()) {
@@ -585,17 +602,18 @@ int main(int argc, char ** argv)
           cv::imshow("Hero", frame.image);
         }
         if (cv::waitKey(15) == 'q') {
-          stop_all.store(true);
+          request_stop();
           break;
         }
       }
+      request_stop();
       if (vision_thread.joinable()) vision_thread.join();
       if (vision_error) std::rethrow_exception(vision_error);
     } else {
       run_vision_loop();
     }
 
-    stop_all.store(true);
+    request_stop();
     if (control_thread.joinable()) control_thread.join();
     if (control_error) std::rethrow_exception(control_error);
     board->send({false, false, 0, 0}, true);
