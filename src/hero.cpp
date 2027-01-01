@@ -132,6 +132,11 @@ int main(int argc, char ** argv)
 #endif
     const bool async_control = control_hz > 0;
     if (async_control) hero_config.allow_duplicate_image_time = true;
+    if (hero_config.fixed_speed > 0.0) {
+      tools::logger()->info(
+        "[Hero] Fixed ballistic speed enabled: {:.2f} m/s (overriding CBoard bullet_speed)",
+        hero_config.fixed_speed);
+    }
     hero::Adapter adapter(hero_config);
 
     tools::Exiter exiter;
@@ -273,13 +278,15 @@ int main(int argc, char ** argv)
 
       if (send_time - log_time >= 1s || decision.command.shoot) {
         tools::logger()->info(
-          "[Hero] {} mode={} strat={} target={} tracker={} ctrl={} shoot={} w={:.2f} "
+          "[Hero] {} mode={} strat={} target={} tracker={} ctrl={} shoot={} v={:.2f} w={:.2f} "
           "t_f={:.3f}s phase={:.3f}rad phase_std={:.3f}rad prob={:.2f} "
           "cmd_yaw={:.3f} cmd_pitch={:.3f} infer={:.1f}ms",
           decision.reason, io::MODES[current.mode], strategy_tag(decision),
           snap.targets.empty() ? "none" : auto_aim::ARMOR_NAMES[snap.targets.front().name],
           snap.tracker_state,
-          decision.command.control, decision.command.shoot, decision.target_omega,
+          decision.command.control, decision.command.shoot,
+          decision.filtered_speed > 0.0 ? decision.filtered_speed : current.bullet_speed,
+          decision.target_omega,
           decision.flight_time, decision.impact_phase,
           decision.phase_std, decision.hit_probability, decision.command.yaw, decision.command.pitch,
           snap.infer_ms);
@@ -592,8 +599,8 @@ int main(int argc, char ** argv)
             "{} | {} | mode={} | shoot={}", frame.decision.reason, strategy_tag(frame.decision),
             io::MODES[frame.mode], frame.decision.command.shoot ? 1 : 0);
           const auto line2 = fmt::format(
-            "infer={:.1f}ms | w={:.2f}rad/s | tf={:.3f}s prob={:.2f}",
-            frame.infer_ms, frame.decision.target_omega,
+            "infer={:.1f}ms | v={:.2f}m/s | w={:.2f}rad/s | tf={:.3f}s prob={:.2f}",
+            frame.infer_ms, frame.decision.filtered_speed, frame.decision.target_omega,
             frame.decision.flight_time, frame.decision.hit_probability);
           cv::putText(
             frame.image, line1, {20, 36}, cv::FONT_HERSHEY_SIMPLEX, 0.75, {0, 255, 255}, 2);

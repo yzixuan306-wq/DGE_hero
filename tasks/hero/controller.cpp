@@ -199,7 +199,10 @@ double wrap_angle(double angle) { return std::remainder(angle, 2 * pi); }
 Controller::Controller(Config c) : config_(c)
 {
   if (!tools::valid_ballistic_config(c.ballistic) || !positive(c.min_speed) || !positive(c.max_speed) ||
-      c.max_speed <= c.min_speed || c.max_speed > 100 || !finite(c.launch_delay) ||
+      c.max_speed <= c.min_speed || c.max_speed > 100 ||
+      !non_negative(c.fixed_speed) ||
+      (c.fixed_speed > 0.0 && (c.fixed_speed < c.min_speed || c.fixed_speed > c.max_speed)) ||
+      !finite(c.launch_delay) ||
       c.launch_delay < 0 || c.launch_delay > 2 ||
       !non_negative(c.launch_delay_std) || c.launch_delay_std > 0.5 ||
       !positive(c.max_frame_age) ||
@@ -285,8 +288,9 @@ Decision Controller::update(const Input & in)
     if (same_image && !config_.allow_duplicate_image_time) return reject("duplicate_frame");
   }
 
-  if (!finite(in.bullet_speed) || in.bullet_speed < config_.min_speed ||
-      in.bullet_speed > config_.max_speed) return reject("invalid_speed");
+  if (config_.fixed_speed <= 0.0 &&
+      (!finite(in.bullet_speed) || in.bullet_speed < config_.min_speed ||
+       in.bullet_speed > config_.max_speed)) return reject("invalid_speed");
   if (!finite(in.gimbal_yaw) || !finite(in.gimbal_pitch) ||
       !finite(in.gimbal_yaw_vel) || !finite(in.gimbal_pitch_vel))
     return reject("invalid_gimbal");
@@ -296,10 +300,10 @@ Decision Controller::update(const Input & in)
   if (!valid_target(target)) return reject("invalid_target");
   if (target.is_outpost && !config_.allow_outpost) return reject("outpost_disabled");
 
-  // EWMA bullet speed filter with spike rejection; update only on fresh measurements
-  // (shot_count change or changed referee reading) so 200Hz ticks do not collapse history.
-  double effective_speed = in.bullet_speed;
-  if (config_.speed_filter_alpha < 1.0) {
+  // Use fixed YAML bullet speed when configured (>0); otherwise apply EWMA filter with spike
+  // rejection on fresh telemetry measurements so 200Hz ticks do not collapse history.
+  double effective_speed = (config_.fixed_speed > 0.0) ? config_.fixed_speed : in.bullet_speed;
+  if (config_.fixed_speed <= 0.0 && config_.speed_filter_alpha < 1.0) {
     if (!filtered_speed_) {
       filtered_speed_ = in.bullet_speed;
       last_raw_speed_ = in.bullet_speed;

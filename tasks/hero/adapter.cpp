@@ -60,6 +60,7 @@ Config load_config(const std::string & path)
   load_optional(yaml, "spin_window_dt", c.spin_window_dt);
   load_optional(yaml, "max_gimbal_vel", c.max_gimbal_vel);
   load_optional(yaml, "process_noise_omega", c.process_noise_omega);
+  load_optional(yaml, "fixed_speed", c.fixed_speed);
   load_optional(yaml, "speed_std", c.speed_std);
   load_optional(yaml, "speed_filter_alpha", c.speed_filter_alpha);
   load_optional(yaml, "speed_outlier_threshold", c.speed_outlier_threshold);

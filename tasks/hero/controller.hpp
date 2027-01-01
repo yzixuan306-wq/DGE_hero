@@ -19,6 +19,7 @@ struct Config
   bool enable_feedforward = true;
   double min_speed = 10;
   double max_speed = 20;
+  double fixed_speed = 0.0;           // m/s; >0 overrides telemetry bullet_speed with a fixed ballistic speed.
   double launch_delay = 0.15;
   double launch_delay_std = 0.0;      // s, trigger/feeder latency jitter for spin phase uncertainty
   double max_frame_age = 0.1;

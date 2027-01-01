@@ -586,6 +586,44 @@ void p0_p1_p2_upgrade_tests()
     advance(in_r, 0.3);  // 0.8s after original pulse, only 0.3s after hardware shot 11
     require(!ready_ctrl.update(in_r).command.shoot, "still in cooldown after hardware shot_count");
   }
+
+  // Fixed YAML ballistic speed override ignores telemetry speed (even 0 or fluctuating).
+  {
+    auto cfg_fixed = firing_config();
+    cfg_fixed.fixed_speed = 16.5;
+    cfg_fixed.speed_filter_alpha = 0.3;
+    hero::Controller fixed_ctrl(cfg_fixed);
+
+    auto cfg_dyn = firing_config();
+    cfg_dyn.fixed_speed = 0.0;
+    cfg_dyn.speed_filter_alpha = 1.0;
+    hero::Controller dyn_ctrl(cfg_dyn);
+
+    auto in_fixed = sample(1.0);
+    in_fixed.bullet_speed = 0.0;  // Invalid telemetry speed must be ignored when fixed_speed > 0.
+    auto in_dyn = sample(1.0);
+    in_dyn.bullet_speed = 16.5;
+
+    auto df = fixed_ctrl.update(in_fixed);
+    auto dd = dyn_ctrl.update(in_dyn);
+    require(df.command.control && dd.command.control, "fixed_speed produces valid control");
+    require(std::abs(df.filtered_speed - 16.5) < 1e-9, "filtered_speed reports fixed_speed");
+    require(std::abs(df.flight_time - dd.flight_time) < 1e-9, "fixed_speed matches dynamic ballistics");
+    require(std::abs(df.command.pitch - dd.command.pitch) < 1e-9, "fixed_speed pitch matches");
+
+    advance(in_fixed, 0.02);
+    in_fixed.bullet_speed = 12.0;  // Telemetry fluctuations must not perturb fixed_speed.
+    auto df2 = fixed_ctrl.update(in_fixed);
+    require(std::abs(df2.filtered_speed - 16.5) < 1e-9, "telemetry fluctuation ignored under fixed_speed");
+
+    for (double bad : {-1.0, 9.5, 21.0}) {
+      auto bad_cfg = firing_config();
+      bad_cfg.fixed_speed = bad;
+      bool threw = false;
+      try { hero::Controller c(bad_cfg); } catch (const std::invalid_argument &) { threw = true; }
+      require(threw, "invalid fixed_speed rejected");
+    }
+  }
 }
 }  // namespace
 
