@@ -31,7 +31,6 @@ struct Candidate
   double barrel_pitch = 0;
   double radius = 0;
   double phase = 0;
-  double miss = 0;
   double horizon = 0;
   tools::BallisticSolution ballistic;
 };
@@ -104,7 +103,6 @@ Candidate solve_candidate(
       result.barrel_pitch = std::atan2(vmz, vm_xy);
       result.radius = radius;
       result.phase = wrap_angle(angle - center_angle);
-      result.miss = std::hypot(ax - px, ay - py);
       result.horizon = horizon;
       result.ballistic = ballistic;
       return result;
@@ -212,18 +210,16 @@ Controller::Controller(Config c) : config_(c)
       !positive(c.high_spin_threshold) ||
       !positive(c.facing_tolerance) || c.facing_tolerance >= pi / 2 ||
       !positive(c.track_facing_tolerance) || c.track_facing_tolerance >= pi / 2 ||
-      !positive(c.position_tolerance) || !non_negative(c.spin_hysteresis) ||
+      !non_negative(c.spin_hysteresis) ||
       !non_negative(c.plate_switch_hysteresis) || c.plate_switch_hysteresis >= pi / 2 ||
       c.plate_switch_confirm_frames < 1 ||
       c.spin_hysteresis >= pi / 2 || !non_negative(c.spin_height_lock_threshold) ||
       !non_negative(c.spin_window_dt) || c.spin_window_dt > 0.1 ||
       !positive(c.yaw_tolerance) || !positive(c.pitch_tolerance) ||
-      !positive(c.alignment_tolerance) || !non_negative(c.max_gimbal_vel) ||
-      !positive(c.max_phase_std) || !non_negative(c.process_noise_omega) ||
+      !non_negative(c.alignment_tolerance) || !non_negative(c.process_noise_omega) ||
       !non_negative(c.speed_std) || c.speed_std > 10.0 ||
       !positive(c.speed_filter_alpha) || c.speed_filter_alpha > 1.0 ||
       !positive(c.speed_outlier_threshold) ||
-      !non_negative(c.min_hit_probability) || c.min_hit_probability >= 1.0 ||
       !positive(c.min_interval) ||
       !finite(c.yaw_offset) || !finite(c.pitch_offset) || c.settle_frames < 1 ||
       c.temp_lost_hold_frames < 0)
@@ -581,36 +577,28 @@ Decision Controller::update(const Input & in)
   result.hit_probability = compute_hit_probability(
     target, best, result.spin, result.phase_std, effective_speed, yaw_err, pitch_err, config_);
 
-  const double horizontal_range = std::hypot(best.point[0], best.point[1]);
-  const double yaw_tolerance = std::min(config_.yaw_tolerance,
-    std::atan2(config_.alignment_tolerance, horizontal_range));
-  const double pitch_tolerance = std::min(config_.pitch_tolerance,
-    std::atan2(config_.alignment_tolerance, std::hypot(horizontal_range, best.point[2])));
-
-  const double max_miss = target.is_big_armor
-    ? std::max(config_.position_tolerance, 0.06)
-    : config_.position_tolerance;
+  double yaw_tolerance = config_.yaw_tolerance;
+  double pitch_tolerance = config_.pitch_tolerance;
+  if (config_.alignment_tolerance > 0.0) {
+    const double horizontal_range = std::hypot(best.point[0], best.point[1]);
+    yaw_tolerance = std::min(yaw_tolerance,
+      std::atan2(config_.alignment_tolerance, horizontal_range));
+    pitch_tolerance = std::min(pitch_tolerance,
+      std::atan2(config_.alignment_tolerance, std::hypot(horizontal_range, best.point[2])));
+  }
 
   const double active_facing_tolerance = result.spin
     ? config_.facing_tolerance
     : std::max(config_.facing_tolerance, config_.track_facing_tolerance);
-  const bool phase_and_pos_ok = subframe_crossing ||
-    (std::abs(best.phase) <= active_facing_tolerance &&
-     (!result.spin || best.miss <= max_miss));
-  result.window_open = phase_and_pos_ok &&
-    (!result.spin || (geometry_known && result.phase_std <= config_.max_phase_std));
+  const bool phase_ok = subframe_crossing ||
+    (std::abs(best.phase) <= active_facing_tolerance);
+  result.window_open = phase_ok && (!result.spin || geometry_known);
 
   if (in.temp_lost) result.reason = "temp_lost_hold";
   else if (!result.window_open) result.reason = "outside_window";
   else if (settled_ < config_.settle_frames) result.reason = "settling";
-  else if (config_.min_hit_probability > 0.0 &&
-           result.hit_probability < config_.min_hit_probability) result.reason = "low_hit_prob";
   else if (std::abs(yaw_err) > yaw_tolerance ||
            std::abs(pitch_err) > pitch_tolerance) result.reason = "unaligned";
-  else if (config_.max_gimbal_vel > 0.0 &&
-           (std::abs(in.gimbal_yaw_vel - result.yaw_vel) > config_.max_gimbal_vel ||
-            std::abs(in.gimbal_pitch_vel - result.pitch_vel) > config_.max_gimbal_vel))
-    result.reason = "gimbal_moving";
   else if (!in.shooter_ready) result.reason = "shooter_not_ready";
   else if (!config_.auto_fire) result.reason = "auto_fire_off";
   else if (last_shot_ && in.now - *last_shot_ < config_.min_interval) result.reason = "cooldown";

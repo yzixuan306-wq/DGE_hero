@@ -93,25 +93,21 @@ hero:
   max_range: 10.0            # m，应用工作距离上限
   spin_threshold: 1.5        # rad/s，正反方向统一用绝对值
   high_spin_threshold: 4.0   # rad/s，高速小陀螺单高度对锁板阈值
-  facing_tolerance: 0.20     # rad，小陀螺到达时装甲法线窗口
+  facing_tolerance: 0.28     # rad，小陀螺到达时装甲法线窗口（约 16°）
   track_facing_tolerance: 0.75 # rad，非小陀螺平动/静止目标法线窗口（约 43°）
-  position_tolerance: 0.03   # m，小装甲旋转到达定点的最大偏差（大装甲自动放宽至 0.06m）
   spin_hysteresis: 0.08      # rad，小陀螺选板滞回裕度，防止长短轴/高低板高频跳变
   plate_switch_hysteresis: 0.08 # rad，非旋转目标换板需有明确朝向改善
   plate_switch_confirm_frames: 3 # 只累计新图像的有效观测
   spin_height_lock_threshold: 0.05 # m，高低板高度差超过该值且高速旋转时锁定单对板
   spin_window_dt: 0.0        # s，0 表示高频异步环自动跟随实际 control_dt，避免前边缘抢跑
-  yaw_tolerance: 0.01        # rad，当前云台对准容差
-  pitch_tolerance: 0.01      # rad
-  alignment_tolerance: 0.03  # m，距离增加时用 atan2(线性容差, 距离) 收紧上述角度上限
-  max_gimbal_vel: 1.5        # rad/s，发弹前云台角速度跟踪误差上限（0 关闭检查）
-  max_phase_std: 0.15        # rad，预测相位标准差上限
-  process_noise_omega: 1.0   # rad^2/s^4，外推阶段角加速度过程噪声贡献
-  min_hit_probability: 0.45  # [0,1)，全不确定度解析命中概率下限（0 关闭）
+  yaw_tolerance: 0.03        # rad，当前云台对准容差（约 1.7°）
+  pitch_tolerance: 0.025     # rad，当前云台对准容差（约 1.4°）
+  alignment_tolerance: 0.0   # m，0 关闭距离线性收紧；>0 时按 atan2(线性容差, 距离) 收紧角度上限
+  process_noise_omega: 1.0   # rad^2/s^4，外推阶段角加速度过程噪声贡献（仅诊断遥测）
   min_interval: 0.7          # s，指令脉冲最小间隔，有硬件 shot_count 时自动同步真实出弹
   yaw_offset: 0.0            # rad，英雄独立零偏，勿填 degree
   pitch_offset: 0.0          # rad，抬头补偿为正；输出协议 pitch 向上为负
-  settle_frames: 5           # 连续 tracking 帧数
+  settle_frames: 1           # Tracker 已要求 min_detect_count 确认，设 1 取消二次等待
   temp_lost_hold_frames: 5   # 短暂 temp_lost 丢帧内保持云台平滑跟踪（严格禁发），消除单帧漏检引起的 Pitch 点头抖动
   ballistic:
     gravity: 9.7833          # m/s^2

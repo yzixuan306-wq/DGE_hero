@@ -29,28 +29,24 @@ struct Config
   int spin_confirm_frames = 1;
   int spin_exit_confirm_frames = 1;
   double high_spin_threshold = 4.0;
-  double facing_tolerance = 0.20;       // rad, spin-mode arrival facing window
+  double facing_tolerance = 0.28;       // rad, spin-mode arrival facing window (~16 deg)
   double track_facing_tolerance = 0.75; // rad, non-spin tracking facing window (~43 deg)
-  double position_tolerance = 0.03;
   double spin_hysteresis = 0.0;             // rad, exit margin before switching spin plate
   double plate_switch_hysteresis = 0.0;     // rad, required facing improvement outside spin mode
   int plate_switch_confirm_frames = 1;      // Distinct observed images, never repeated control ticks.
   double spin_height_lock_threshold = 0.0;  // m, >0 locks single height pair on high spin
   double spin_window_dt = 0.0;              // s, >0 enables sub-frame zero-crossing check
-  double yaw_tolerance = 0.01;
-  double pitch_tolerance = 0.01;
-  double alignment_tolerance = 0.03;  // m; angular caps above tighten with distance.
-  double max_gimbal_vel = 0.0;        // rad/s; >0 checks gimbal velocity error before firing.
-  double max_phase_std = 0.15;
+  double yaw_tolerance = 0.03;              // rad (~1.7 deg)
+  double pitch_tolerance = 0.025;           // rad (~1.4 deg)
+  double alignment_tolerance = 0.0;         // m; >0 tightens yaw/pitch tolerance with distance, 0 disables
   double process_noise_omega = 0.0;   // rad^2/s^4, future angular accel variance over horizon
   double speed_std = 0.0;             // m/s, muzzle velocity jitter for vertical dispersion
   double speed_filter_alpha = 1.0;    // (0, 1]; 1.0 disables EWMA speed filtering
   double speed_outlier_threshold = 3.0;  // m/s, reject sudden speed spikes when filtering
-  double min_hit_probability = 0.0;   // [0, 1); 0 disables analytical hit-prob gate
   double min_interval = 0.7;
   double yaw_offset = 0;
   double pitch_offset = 0;
-  int settle_frames = 5;
+  int settle_frames = 1;
   int temp_lost_hold_frames = 0;  // >0 keeps smooth gimbal tracking (no fire) during brief temp_lost.
 };
 

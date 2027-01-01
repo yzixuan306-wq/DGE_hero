@@ -105,25 +105,21 @@ hero:
   spin_confirm_frames: 3
   spin_exit_confirm_frames: 5
   high_spin_threshold: 4.0
-  facing_tolerance: 0.2
+  facing_tolerance: 0.28
   track_facing_tolerance: 0.75
-  position_tolerance: 0.03
   spin_hysteresis: 0.08
   plate_switch_hysteresis: 0.08 # rad，非旋转目标换板需有明确朝向改善
   plate_switch_confirm_frames: 3 # 只累计新图像的有效观测
   spin_height_lock_threshold: 0.05
   spin_window_dt: 0.0
-  yaw_tolerance: 0.01
-  pitch_tolerance: 0.01
-  alignment_tolerance: 0.03
-  max_gimbal_vel: 1.5
-  max_phase_std: 0.30
+  yaw_tolerance: 0.03
+  pitch_tolerance: 0.025
+  alignment_tolerance: 0.0
   process_noise_omega: 1.0
-  min_hit_probability: 0.35
   min_interval: 1.0
   yaw_offset: 0.0
   pitch_offset: 0.0
-  settle_frames: 5
+  settle_frames: 1
   temp_lost_hold_frames: 5
   ballistic:
     gravity: 9.81

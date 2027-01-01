@@ -121,10 +121,26 @@ void gating_tests()
   in.target->x[0] = 9;
   in.gimbal_pitch = -tools::solve_ballistic(15, 9 - in.target->x[8], 0, config.ballistic).pitch;
   hero::Controller far(config);
-  require(!far.update(in).command.shoot, "same angular error rejected at longer distance");
+  require(far.update(in).command.shoot, "default alignment_tolerance=0 disables distance tightening");
+  in.gimbal_yaw = 0.04;
+  hero::Controller far_wide(config);
+  auto d_far_wide = far_wide.update(in);
+  require(!d_far_wide.command.shoot && std::string(d_far_wide.reason) == "unaligned",
+          "angular error above yaw_tolerance is rejected");
+
+  auto align_cfg = config;
+  align_cfg.alignment_tolerance = 0.03;
+  in.gimbal_yaw = 0.005;
+  hero::Controller far_tight(align_cfg);
+  require(!far_tight.update(in).command.shoot, "optional alignment_tolerance tightens yaw with distance");
   in.gimbal_yaw = 0; in.gimbal_pitch += 0.005;
-  hero::Controller far_pitch(config);
-  require(!far_pitch.update(in).command.shoot, "pitch tolerance also tightens with distance");
+  hero::Controller far_pitch(align_cfg);
+  require(!far_pitch.update(in).command.shoot, "optional alignment_tolerance tightens pitch with distance");
+  auto neg_align = config;
+  neg_align.alignment_tolerance = -0.01;
+  bool neg_align_threw = false;
+  try { hero::Controller c(neg_align); } catch (const std::invalid_argument &) { neg_align_threw = true; }
+  require(neg_align_threw, "negative alignment_tolerance rejected");
 
   hero::Controller duplicates(config);
   in = sample(); duplicates.update(in);
@@ -167,7 +183,10 @@ void rotating_tests()
     target.x[6] -= 0.5;
     target.speed_variance = 1;
     hero::Controller uncertain(config);
-    require(!uncertain.update(in).command.shoot, "future phase uncertainty gate");
+    auto uncertain_result = uncertain.update(in);
+    require(uncertain_result.phase_std > 0.15 && uncertain_result.window_open &&
+            uncertain_result.command.shoot,
+            "phase_std remains diagnostic without blocking spin firing");
     target.speed_variance = 0;
     target.rotation_observed = false;
     hero::Controller unobserved(config);
@@ -234,14 +253,14 @@ void p0_p1_p2_upgrade_tests()
   {
     auto config = firing_config();
     config.spin_window_dt = 0.04;  // 25 FPS control interval
-    config.position_tolerance = 0.02;
+    config.facing_tolerance = 0.08;
     auto in = sample();
     in.target->armor_count = 4;
     in.target->rotation_observed = true;
     in.target->x[7] = 8.0;  // 8 rad/s -> 0.16 rad half-sweep per 40ms
     const auto b = tools::solve_ballistic(15, 5 - in.target->x[8], 0, config.ballistic);
-    // Offset phase by 0.12 rad (> miss 0.02m at r=0.2765 -> 0.033m), but crosses 0 within ±0.16 rad!
-    in.target->x[6] = -8.0 * (config.launch_delay + b.time) + 0.12;
+    // Offset phase by -0.12 rad (approaching 0, |phase| > facing_tolerance 0.08), crosses 0 within ±0.16 rad!
+    in.target->x[6] = -8.0 * (config.launch_delay + b.time) - 0.12;
     hero::Controller c(config);
     auto d = c.update(in);
     require(d.window_open && d.command.shoot, "sub-frame zero-crossing prevents low-FPS window skip");
@@ -267,11 +286,10 @@ void p0_p1_p2_upgrade_tests()
     require(d.spin && d.window_open && d.command.shoot, "outpost fires on predicted zero crossing");
   }
 
-  // P1.3: Big armor vs small armor hit probability gate with speed jitter.
+  // P1.3: Big armor vs small armor analytical hit probability remains diagnostic (no firing gate).
   {
     auto config = firing_config();
     config.speed_std = 0.5;
-    config.min_hit_probability = 0.7;
     auto in = sample();
     in.target->is_big_armor = false;
     in.target->pos_variance_xy = 0.0025;  // 5cm std
@@ -282,12 +300,12 @@ void p0_p1_p2_upgrade_tests()
     auto d_big = big_c.update(in);
     require(d_big.hit_probability > d_small.hit_probability,
             "big armor yields strictly higher analytical hit probability");
-    // Extreme speed jitter must trigger low_hit_prob gate.
+    // Extreme speed jitter lowers diagnostic hit_probability but does not block firing.
     config.speed_std = 5.0;
     hero::Controller jitter_c(config);
     auto d_jitter = jitter_c.update(in);
-    require(!d_jitter.command.shoot && std::string(d_jitter.reason) == "low_hit_prob",
-            "excessive vertical dispersion triggers low_hit_prob gate");
+    require(d_jitter.hit_probability < 0.2 && d_jitter.command.shoot,
+            "hit_probability stays diagnostic without blocking firing");
   }
 
   // P2.1: High-frequency decoupled extrapolation allows reused image_time while preserving settle frame count.
@@ -308,10 +326,9 @@ void p0_p1_p2_upgrade_tests()
     require(c.update(in).command.shoot, "second distinct image completes settling");
   }
 
-  // P2.2: Velocity feedforward and dynamic gimbal velocity gate.
+  // P2.2: Velocity feedforward output without gimbal_moving firing veto.
   {
     auto config = firing_config();
-    config.max_gimbal_vel = 0.5;
     auto in = sample();
     in.target->x[3] = 2.0;  // Target moving laterally at 2 m/s -> positive yaw_vel feedforward.
     hero::Controller c(config);
@@ -319,14 +336,14 @@ void p0_p1_p2_upgrade_tests()
     require(probe.yaw_vel > 0.2 && probe.command.yaw_vel == probe.yaw_vel,
             "feedforward yaw_vel tracks lateral target motion");
 
-    // Align static angles, but gimbal is slewing rapidly -> must block as gimbal_moving.
+    // Aligned static angles fire even if reported gimbal velocity differs from feedforward.
     hero::Controller c2(config);
     in.gimbal_yaw = probe.command.yaw;
     in.gimbal_pitch = probe.command.pitch;
     in.gimbal_yaw_vel = probe.yaw_vel + 2.0;
     auto d_slew = c2.update(in);
-    require(!d_slew.command.shoot && std::string(d_slew.reason) == "gimbal_moving",
-            "dynamic gimbal velocity gate blocks firing mid-slew");
+    require(d_slew.command.shoot,
+            "aligned target fires without gimbal_moving velocity veto");
   }
 
   // P2.3: Self-velocity compensation, EWMA speed outlier rejection, shooter_ready & hardware shot_count.
@@ -494,7 +511,8 @@ void p0_p1_p2_upgrade_tests()
       auto cfg_sf = firing_config();
       cfg_sf.allow_duplicate_image_time = true;
       cfg_sf.spin_window_dt = 0.01;  // Larger than 200Hz control_dt = 0.005
-      cfg_sf.position_tolerance = 0.005;  // Tight enough that only subframe_crossing opens window
+      cfg_sf.facing_tolerance = 0.002;  // Tight enough that only subframe_crossing opens window
+      cfg_sf.spin_hysteresis = 0.05;    // Keep plate 0 selected past +0.005 rad while testing crossing
       hero::Controller c_sf(cfg_sf);
       auto in_sf = sample(10.0);
       in_sf.target->armor_count = 4;

@@ -33,15 +33,11 @@ Config load_config(const std::string & path)
   c.max_range = yaml["max_range"].as<double>();
   c.spin_threshold = yaml["spin_threshold"].as<double>();
   c.facing_tolerance = yaml["facing_tolerance"].as<double>();
-  c.position_tolerance = yaml["position_tolerance"].as<double>();
   c.yaw_tolerance = yaml["yaw_tolerance"].as<double>();
   c.pitch_tolerance = yaml["pitch_tolerance"].as<double>();
-  c.alignment_tolerance = yaml["alignment_tolerance"].as<double>();
-  c.max_phase_std = yaml["max_phase_std"].as<double>();
   c.min_interval = yaml["min_interval"].as<double>();
   c.yaw_offset = yaml["yaw_offset"].as<double>();
   c.pitch_offset = yaml["pitch_offset"].as<double>();
-  c.settle_frames = yaml["settle_frames"].as<int>();
 
   // Optional P0/P1/P2 Hero keys (preserve backwards compatibility with minimal YAML).
   load_optional(yaml, "allow_outpost", c.allow_outpost);
@@ -58,13 +54,13 @@ Config load_config(const std::string & path)
   load_optional(yaml, "plate_switch_confirm_frames", c.plate_switch_confirm_frames);
   load_optional(yaml, "spin_height_lock_threshold", c.spin_height_lock_threshold);
   load_optional(yaml, "spin_window_dt", c.spin_window_dt);
-  load_optional(yaml, "max_gimbal_vel", c.max_gimbal_vel);
+  load_optional(yaml, "alignment_tolerance", c.alignment_tolerance);
+  load_optional(yaml, "settle_frames", c.settle_frames);
   load_optional(yaml, "process_noise_omega", c.process_noise_omega);
   load_optional(yaml, "fixed_speed", c.fixed_speed);
   load_optional(yaml, "speed_std", c.speed_std);
   load_optional(yaml, "speed_filter_alpha", c.speed_filter_alpha);
   load_optional(yaml, "speed_outlier_threshold", c.speed_outlier_threshold);
-  load_optional(yaml, "min_hit_probability", c.min_hit_probability);
   load_optional(yaml, "temp_lost_hold_frames", c.temp_lost_hold_frames);
 
   const auto ballistic = yaml["ballistic"];
